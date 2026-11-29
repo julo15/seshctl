@@ -186,7 +186,7 @@ public struct SessionListView: View {
                 // Compute once per body pass — `hasMultipleAgentTypes`
                 // walks `orderedRows`; lifting it out of the per-row
                 // ViewBuilder avoids O(rows) walks per layout.
-                let showAgentBadge = viewModel.hasMultipleAgentTypes
+                let showAgentBadge = AgentBadgeSpec.isShown && viewModel.hasMultipleAgentTypes
 
                 // activeRows is sorted by sortTimestamp DESC so buckets appear
                 // in calendar-day order.
@@ -434,7 +434,7 @@ public struct SessionListView: View {
                 awaySummary: viewModel.awaySummariesById[session.id] ?? viewModel.latestAssistantById[session.id],
                 title: viewModel.titlesById[session.id],
                 isSelected: isSelected,
-                modelPill: ModelPill.isShown ? viewModel.modelPill(for: session) : nil,
+                modelPill: viewModel.modelPill(for: session),
                 titleSuggestion: viewModel.titleSuggestionsById[session.id],
                 // List view has a Yesterday section header, so the per-row
                 // slot shows the more specific clock time for yesterday rows
@@ -461,7 +461,7 @@ public struct SessionListView: View {
                 hostApp: hostAppResolver.claudeDesktopApp(),
                 showAgentBadge: showAgentBadge,
                 awaySummary: connectionStore.remoteAwaySummariesById[remote.id],
-                modelPill: ModelPill.isShown ? viewModel.modelPill(for: remote) : nil,
+                modelPill: viewModel.modelPill(for: remote),
                 yesterdayStyle: .timeOfDay
             )
         }

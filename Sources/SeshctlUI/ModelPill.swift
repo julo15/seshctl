@@ -15,12 +15,6 @@ public struct ModelPill: Equatable, Sendable {
         self.name = name
         self.isUnusual = isUnusual
     }
-
-    /// Whether rows show the pill at all. Off for now: the pills looked
-    /// cluttered. The model is still detected (`SessionListViewModel.modelsById`)
-    /// and `modelPill(for:)` still builds pills, so turning this back on is
-    /// the whole change.
-    public static let isShown = false
 }
 
 /// Renders a `ModelPill`: a quiet outlined label, amber when unusual.

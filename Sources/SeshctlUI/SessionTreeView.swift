@@ -32,7 +32,7 @@ struct SessionTreeView: View {
         // Compute once per body pass — `hasMultipleAgentTypes` walks
         // `orderedRows`; lifting it out of the per-row ViewBuilder
         // avoids O(rows) walks per layout.
-        let showAgentBadge = viewModel.hasMultipleAgentTypes
+        let showAgentBadge = AgentBadgeSpec.isShown && viewModel.hasMultipleAgentTypes
 
         ScrollViewReader { proxy in
             ScrollView {
@@ -98,7 +98,7 @@ struct SessionTreeView: View {
                 awaySummary: viewModel.awaySummariesById[session.id] ?? viewModel.latestAssistantById[session.id],
                 title: viewModel.titlesById[session.id],
                 isSelected: isSelected,
-                modelPill: ModelPill.isShown ? viewModel.modelPill(for: session) : nil,
+                modelPill: viewModel.modelPill(for: session),
                 titleSuggestion: viewModel.titleSuggestionsById[session.id],
                 // Tree view has no time-based section headers, so the age
                 // slot does the day-context work itself via relative-day
@@ -125,7 +125,7 @@ struct SessionTreeView: View {
                 hostApp: hostAppResolver.claudeDesktopApp(),
                 showAgentBadge: showAgentBadge,
                 awaySummary: connectionStore.remoteAwaySummariesById[remote.id],
-                modelPill: ModelPill.isShown ? viewModel.modelPill(for: remote) : nil,
+                modelPill: viewModel.modelPill(for: remote),
                 yesterdayStyle: .relativeDay
             )
         }
