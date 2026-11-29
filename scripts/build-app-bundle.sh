@@ -16,14 +16,11 @@ echo "==> Building universal release (arm64 + x86_64) ..."
 # here because GNU `timeout` isn't on macOS by default.
 swift build -c release --arch arm64 --arch x86_64
 
-# Universal builds with --arch flags land under .build/apple/Products/Release.
-# Single-arch fallback is .build/release/. We try universal first and warn on
-# fallback so Step 2/4 can re-attempt universal once signing is in place.
-PRODUCTS_DIR="${REPO_DIR}/.build/apple/Products/Release"
-if [[ ! -x "${PRODUCTS_DIR}/SeshctlApp" || ! -x "${PRODUCTS_DIR}/seshctl-cli" ]]; then
-	echo "WARN: universal binaries not found at ${PRODUCTS_DIR}; falling back to single-arch .build/release/" >&2
-	PRODUCTS_DIR="${REPO_DIR}/.build/release"
-fi
+# Ask SwiftPM where this build put its products rather than guessing. The
+# location has moved between toolchains (`.build/apple/Products/Release` on
+# older Xcodes, `.build/out/Products/Release` on newer ones), and guessing let a stale
+# binary from an older toolchain's folder ship in place of the fresh build.
+PRODUCTS_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
 
 if [[ ! -x "${PRODUCTS_DIR}/SeshctlApp" || ! -x "${PRODUCTS_DIR}/seshctl-cli" ]]; then
 	echo "ERROR: expected SeshctlApp and seshctl-cli in ${PRODUCTS_DIR}" >&2
