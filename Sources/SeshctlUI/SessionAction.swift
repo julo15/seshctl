@@ -43,11 +43,18 @@ public enum SessionAction {
         switch target {
         case .activeSession(let session) where session.tool == .openWebUI,
              .inactiveSession(let session) where session.tool == .openWebUI:
+            // Remember the row like a focused session, so reopening the
+            // panel lands on it. Opening a chat keeps its row (one per chat,
+            // updated in place), unlike a resume.
             markRead(session)
+            rememberFocused(session)
             openOpenWebUIChat(chatId: session.conversationId, dismiss: dismiss, environment: environment, remoteBrowserCoordinator: remoteBrowserCoordinator)
 
         case .recallResult(let result, let matchedSession) where result.agent == SessionTool.openWebUI.rawValue:
-            if let matchedSession { markRead(matchedSession) }
+            if let matchedSession {
+                markRead(matchedSession)
+                rememberFocused(matchedSession)
+            }
             openOpenWebUIChat(chatId: result.sessionId, dismiss: dismiss, environment: environment, remoteBrowserCoordinator: remoteBrowserCoordinator)
 
         case .activeSession(let session):

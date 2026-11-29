@@ -262,6 +262,47 @@ struct OpenWebUIIntegrationTests {
         #expect(vm.modelsById[untitled.id] == "gpt-oss:20b")
     }
 
+    @Test("reopening the panel reselects the Open WebUI chat that was opened")
+    @MainActor
+    func reselectsOpenedChat() throws {
+        let db = try SeshctlDatabase.temporary()
+        let now = Date()
+        try db.syncOpenWebUIChats([
+            OpenWebUIChat(id: "newest", createdAt: now, updatedAt: now.addingTimeInterval(-60)),
+            OpenWebUIChat(id: "opened", createdAt: now, updatedAt: now.addingTimeInterval(-300)),
+        ], now: now)
+        let vm = SessionListViewModel(database: db, enableGC: false, focusMemoryWindow: 60)
+        vm.refresh()
+        let opened = try #require(vm.sessions.first { $0.conversationId == "opened" })
+        #expect(vm.orderedRows.first?.id != opened.id)
+
+        SessionAction.execute(
+            target: .activeSession(opened), markRead: { _ in },
+            rememberFocused: { vm.rememberFocusedSession($0) }, dismiss: {},
+            environment: try Self.environment(), remoteBrowserCoordinator: nil)
+        vm.selectedIndex = 0
+        vm.resetSelection()
+        #expect(vm.orderedRows[vm.selectedIndex].id == opened.id)
+    }
+
+    @Test("Enter on an Open WebUI row or matched History result remembers the row")
+    @MainActor
+    func remembersOpenedRow() throws {
+        let env = try Self.environment()
+        let session = Self.session(status: .completed)
+        var remembered: [String] = []
+        let recall = RecallResult(
+            agent: "openwebui", role: "user", sessionId: Self.chatId, project: "Open WebUI",
+            timestamp: 0, score: 1, resumeCmd: "", text: "hi")
+        for target in [SessionActionTarget.activeSession(session), .inactiveSession(session),
+                       .recallResult(recall, matchedSession: session), .recallResult(recall, matchedSession: nil)] {
+            SessionAction.execute(
+                target: target, markRead: { _ in }, rememberFocused: { remembered.append($0.id) },
+                dismiss: {}, environment: env, remoteBrowserCoordinator: nil)
+        }
+        #expect(remembered == [session.id, session.id, session.id])
+    }
+
     @Test("without a reader, refresh never touches Open WebUI")
     @MainActor
     func noReader() throws {
