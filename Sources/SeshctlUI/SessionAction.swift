@@ -85,9 +85,9 @@ public enum SessionAction {
 
     /// Open an Open WebUI chat.
     ///
-    /// Desktop builds that register `openwebui://` (checked with Launch
-    /// Services, and only when the handler is the desktop app itself) get
-    /// the deep link: the app opens the chat in its own window, launching
+    /// When an app handles `openwebui://` (Launch Services, via
+    /// `canOpenURL`), which desktop builds with deep-link support register,
+    /// send the deep link: the app opens the chat in its own window, launching
     /// itself if needed. A missing or invalid chat id sends
     /// `openwebui://open`, which just raises it.
     ///
@@ -106,7 +106,7 @@ public enum SessionAction {
         remoteBrowserCoordinator: RemoteBrowserCoordinator?
     ) {
         let env = environment ?? TerminalController.environment
-        if env.handlerBundleId(forURL: OpenWebUI.openAppDeepLink) == OpenWebUI.bundleId {
+        if env.canOpenURL(OpenWebUI.openAppDeepLink) {
             dismiss()
             env.openURL(chatId.flatMap(OpenWebUI.chatDeepLink(chatId:)) ?? OpenWebUI.openAppDeepLink)
             return

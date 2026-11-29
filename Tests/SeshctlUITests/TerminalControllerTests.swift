@@ -75,9 +75,9 @@ final class MockSystemEnvironment: SystemEnvironment, @unchecked Sendable {
         return nil
     }
     func appBundleURL(forBundleId bundleId: String) -> URL? { appBundleURLs[bundleId] }
-    /// Bundle IDs keyed by URL scheme, answering `handlerBundleId(forURL:)`.
-    var urlSchemeHandlers: [String: String] = [:]
-    func handlerBundleId(forURL url: URL) -> String? { url.scheme.flatMap { urlSchemeHandlers[$0] } }
+    /// URL schemes some app handles, answering `canOpenURL(_:)`.
+    var openableSchemes: Set<String> = []
+    func canOpenURL(_ url: URL) -> Bool { url.scheme.map(openableSchemes.contains) ?? false }
     func openURL(_ url: URL) { openedURLs.append(url) }
     /// Answers `isLocalPortOpen`. Closed by default.
     var localPortProbe: (Int) -> Bool = { _ in false }

@@ -104,7 +104,7 @@ struct OpenWebUIIntegrationTests {
     @MainActor
     func deepLinkWhenRegistered() throws {
         let env = try Self.environment(serverUp: false)
-        env.urlSchemeHandlers["openwebui"] = OpenWebUI.bundleId
+        env.openableSchemes = ["openwebui"]
         let session = Self.session()
         let result = run(.activeSession(session), env: env)
         #expect(env.openedURLs == [Self.deepLink])
@@ -118,7 +118,7 @@ struct OpenWebUIIntegrationTests {
     @MainActor
     func deepLinkForClosedAndHistory() throws {
         let env = try Self.environment()
-        env.urlSchemeHandlers["openwebui"] = OpenWebUI.bundleId
+        env.openableSchemes = ["openwebui"]
         _ = run(.inactiveSession(Self.session(status: .completed)), env: env)
         let recall = RecallResult(
             agent: "openwebui", role: "user", sessionId: Self.chatId, project: "Open WebUI",
@@ -131,17 +131,17 @@ struct OpenWebUIIntegrationTests {
     @MainActor
     func deepLinkInvalidIdRaisesApp() throws {
         let env = try Self.environment()
-        env.urlSchemeHandlers["openwebui"] = OpenWebUI.bundleId
+        env.openableSchemes = ["openwebui"]
         let result = run(.activeSession(Self.session(conversationId: "../x")), env: env)
         #expect(env.openedURLs == [URL(string: "openwebui://open")!])
         #expect(result.dismissed == 1)
     }
 
-    @Test("openwebui:// handled by some other app: keep the browser path")
+    @Test("no app handles openwebui://: keep the browser path")
     @MainActor
-    func deepLinkIgnoredForOtherHandler() throws {
+    func noDeepLinkHandlerUsesBrowser() throws {
         let env = try Self.environment()
-        env.urlSchemeHandlers["openwebui"] = "com.github.Electron"
+        env.openableSchemes = ["http"]
         _ = run(.activeSession(Self.session()), env: env)
         #expect(env.openedURLs == [Self.expectedURL])
     }
