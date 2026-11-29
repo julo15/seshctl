@@ -40,6 +40,11 @@ public enum SessionAction {
         environment: SystemEnvironment? = nil,
         remoteBrowserCoordinator: RemoteBrowserCoordinator? = nil
     ) {
+        if let (chatId, session) = openWebUIChat(for: target) {
+            if let session { markRead(session) }
+            openOpenWebUIChat(chatId: chatId, dismiss: dismiss, environment: environment, remoteBrowserCoordinator: remoteBrowserCoordinator)
+            return
+        }
         switch target {
         case .activeSession(let session):
             focusActiveSession(session, markRead: markRead, rememberFocused: rememberFocused, dismiss: dismiss, environment: environment)
@@ -59,6 +64,42 @@ public enum SessionAction {
     }
 
     // MARK: - Private
+
+    /// The Open WebUI chat a target opens, if it's one: a live or closed
+    /// row, or a History result, of an Open WebUI chat. Fork is left out:
+    /// Open WebUI has no way to fork a chat from outside.
+    static func openWebUIChat(for target: SessionActionTarget) -> (chatId: String, session: Session?)? {
+        switch target {
+        case .activeSession(let session), .inactiveSession(let session):
+            guard session.tool == .openWebUI else { return nil }
+            return (session.conversationId ?? "", session)
+        case .recallResult(let result, let matchedSession):
+            guard result.agent == SessionTool.openWebUI.rawValue else { return nil }
+            return (result.sessionId, matchedSession)
+        case .forkSession, .openRemote:
+            return nil
+        }
+    }
+
+    /// Open a chat in the web UI the Open WebUI desktop app serves, through
+    /// the same browser path as cloud sessions (so the managed tab is
+    /// reused). The desktop app has no URL scheme and can't be told to open
+    /// a chat, so the browser is the only way to land on the chat itself.
+    /// An id that can't go in a URL just raises the app.
+    private static func openOpenWebUIChat(
+        chatId: String,
+        dismiss: () -> Void,
+        environment: SystemEnvironment?,
+        remoteBrowserCoordinator: RemoteBrowserCoordinator?
+    ) {
+        let env = environment ?? TerminalController.environment
+        guard let url = OpenWebUI.chatURL(chatId: chatId, appSupportRoot: env.openWebUIAppSupportRoot) else {
+            dismiss()
+            env.activateApp(bundleId: OpenWebUI.bundleId)
+            return
+        }
+        openRemote(url, dismiss: dismiss, environment: environment, remoteBrowserCoordinator: remoteBrowserCoordinator)
+    }
 
     private static func focusActiveSession(
         _ session: Session,

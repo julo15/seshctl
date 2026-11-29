@@ -26,6 +26,8 @@ final class MockSystemEnvironment: SystemEnvironment, @unchecked Sendable {
     var appBundleURLs: [String: URL] = [:]
     var claudeDesktopSessionsRoot: URL = FileManager.default.temporaryDirectory
         .appendingPathComponent("no-claude-desktop-sessions-\(UUID().uuidString)", isDirectory: true)
+    var openWebUIAppSupportRoot: URL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("no-open-webui-\(UUID().uuidString)", isDirectory: true)
 
     /// Staged stdout responses for `runShellCommandCapturingStdout`. Each entry is
     /// matched against the (path, args) tuple in order; the first match wins and

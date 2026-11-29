@@ -66,6 +66,7 @@ extension AgentBadgeSpec {
         case .codex:  return AgentBadgeSpec(glyph: .codexMark, color: .white, glyphColor: codexColor)
         case .gemini: return AgentBadgeSpec(glyph: .letter("G"), color: .blue)
         case .cursor: return AgentBadgeSpec(glyph: .letter("C"), color: .purple)
+        case .openWebUI: return AgentBadgeSpec(glyph: .letter("O"), color: Color(white: 0.15))
         }
     }
 

@@ -58,10 +58,16 @@ public protocol SystemEnvironment: Sendable {
     /// `ClaudeDesktopApp.defaultLocalSessionsRoot`). Tests point it at a
     /// temp directory.
     var claudeDesktopSessionsRoot: URL { get }
+
+    /// The Open WebUI desktop app's data folder (see
+    /// `OpenWebUI.defaultAppSupportRoot`), read for the web UI's port. Tests
+    /// point it at a temp directory.
+    var openWebUIAppSupportRoot: URL { get }
 }
 
 extension SystemEnvironment {
     public var claudeDesktopSessionsRoot: URL { ClaudeDesktopApp.defaultLocalSessionsRoot }
+    public var openWebUIAppSupportRoot: URL { OpenWebUI.defaultAppSupportRoot }
 }
 
 // MARK: - Real System Environment
@@ -311,7 +317,7 @@ public enum TerminalController {
         case .claude: binary = "claude"
         case .gemini: binary = "gemini"
         case .codex: binary = "codex"
-        case .cursor: return nil
+        case .cursor, .openWebUI: return nil
         }
 
         var parts = [binary]
@@ -326,7 +332,7 @@ public enum TerminalController {
             parts.append("resume")
         case .claude, .gemini:
             parts.append("--resume")
-        case .cursor:
+        case .cursor, .openWebUI:
             return nil  // Unreachable — earlier switch already returned nil for .cursor.
         }
         parts.append(conversationId)

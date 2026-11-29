@@ -19,6 +19,9 @@ public enum SessionTool: String, Codable, DatabaseValueConvertible, Sendable, Ca
     case gemini
     case codex
     case cursor
+    /// Open WebUI chats. No hooks: rows come from polling the desktop app's
+    /// database (`SeshctlDatabase.syncOpenWebUIChats`).
+    case openWebUI = "openwebui"
 }
 
 public struct Session: Codable, Sendable, FetchableRecord, PersistableRecord, Identifiable, Equatable {
