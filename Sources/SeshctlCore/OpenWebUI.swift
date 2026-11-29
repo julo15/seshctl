@@ -69,6 +69,21 @@ public enum OpenWebUI {
         return baseURL(appSupportRoot: appSupportRoot).appendingPathComponent("c").appendingPathComponent(chatId)
     }
 
+    /// URL scheme newer desktop builds register (`openwebui://c/<id>` opens a
+    /// chat, `openwebui://open` just raises the app). Older builds don't
+    /// register it, so callers check the handler first.
+    public static let urlScheme = "openwebui"
+
+    /// Deep link that raises the app without navigating.
+    public static var openAppDeepLink: URL { URL(string: "\(urlScheme)://open")! }
+
+    /// Deep link that opens a chat in the desktop app, or nil if the id fails
+    /// `isValidChatId`. The app's parser rejects anything but this exact shape.
+    public static func chatDeepLink(chatId: String) -> URL? {
+        guard isValidChatId(chatId) else { return nil }
+        return URL(string: "\(urlScheme)://c/\(chatId)")
+    }
+
     /// A chat title fit for a headline: trimmed, and nil when it's blank or
     /// still `placeholderTitle`.
     public static func displayTitle(_ title: String?) -> String? {

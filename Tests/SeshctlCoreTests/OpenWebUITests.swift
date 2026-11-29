@@ -139,6 +139,17 @@ struct OpenWebUITests {
         #expect(OpenWebUI.chatURL(chatId: String(repeating: "a", count: 65), appSupportRoot: fixture.root) == nil)
     }
 
+    @Test("chatDeepLink builds openwebui://c/<id> and rejects ids that can't go in a URL")
+    func chatDeepLink() {
+        let id = "abf8c785-3225-4438-8df2-087c6199e479"
+        #expect(OpenWebUI.chatDeepLink(chatId: id)?.absoluteString == "openwebui://c/\(id)")
+        #expect(OpenWebUI.openAppDeepLink.absoluteString == "openwebui://open")
+        #expect(OpenWebUI.chatDeepLink(chatId: "../admin") == nil)
+        #expect(OpenWebUI.chatDeepLink(chatId: "a?b") == nil)
+        #expect(OpenWebUI.chatDeepLink(chatId: "") == nil)
+        #expect(OpenWebUI.chatDeepLink(chatId: String(repeating: "a", count: 65)) == nil)
+    }
+
     @Test("status: working while streaming, idle for an hour, then completed")
     func sessionStatus() {
         let now = Date(timeIntervalSince1970: 100_000)

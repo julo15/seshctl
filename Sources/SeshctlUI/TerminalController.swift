@@ -51,6 +51,10 @@ public protocol SystemEnvironment: Sendable {
     /// app is not installed / not registered with Launch Services.
     func appBundleURL(forBundleId bundleId: String) -> URL?
 
+    /// Bundle ID of the app Launch Services would open `url` with, or nil if
+    /// no app handles its scheme or that app's Info.plist doesn't declare it.
+    func handlerBundleId(forURL url: URL) -> String?
+
     /// Open a URL in the user's default handler (typically the default browser).
     func openURL(_ url: URL)
 
@@ -175,6 +179,21 @@ public struct RealSystemEnvironment: SystemEnvironment {
 
     public func appBundleURL(forBundleId bundleId: String) -> URL? {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId)
+    }
+
+    public func handlerBundleId(forURL url: URL) -> String? {
+        guard let scheme = url.scheme?.lowercased(),
+              let app = NSWorkspace.shared.urlForApplication(toOpen: url),
+              let bundle = Bundle(url: app) else { return nil }
+        // A handler set at runtime (`setAsDefaultProtocolClient`) is stored
+        // per bundle ID, so Launch Services can resolve it to another copy
+        // of the app that predates the scheme and ignores the link. Only
+        // count an app whose own Info.plist declares it.
+        let types = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
+        let declared = types.contains { type in
+            (type["CFBundleURLSchemes"] as? [String] ?? []).contains { $0.lowercased() == scheme }
+        }
+        return declared ? bundle.bundleIdentifier : nil
     }
 
     public func openURL(_ url: URL) {

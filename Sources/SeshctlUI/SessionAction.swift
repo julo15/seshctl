@@ -83,16 +83,22 @@ public enum SessionAction {
     /// Sleeps between server polls. Tests make it a no-op.
     nonisolated(unsafe) static var openWebUISleep: @Sendable (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
 
-    /// Open a chat in the web UI the Open WebUI desktop app serves, through
-    /// the same browser path as cloud sessions (so the managed tab is
-    /// reused). The desktop app has no URL scheme and can't be told to open
-    /// a chat, so the browser is the only way to land on the chat itself.
+    /// Open an Open WebUI chat.
     ///
-    /// The server only runs while the app does. When it isn't answering,
-    /// launch the app (`open -b`, which also raises it) and open the chat
-    /// once the server responds, polling off the main thread for up to
-    /// `openWebUIServerTimeout`. If it never answers, the app stays raised.
-    /// A missing or invalid chat id just launches/raises the app.
+    /// Desktop builds that register `openwebui://` (checked with Launch
+    /// Services, and only when the handler is the desktop app itself) get
+    /// the deep link: the app opens the chat in its own window, launching
+    /// itself if needed. A missing or invalid chat id sends
+    /// `openwebui://open`, which just raises it.
+    ///
+    /// Older builds have no URL scheme, so the chat opens in the web UI the
+    /// app serves, through the same browser path as cloud sessions (so the
+    /// managed tab is reused). That server only runs while the app does.
+    /// When it isn't answering, launch the app (`open -b`, which also raises
+    /// it) and open the chat once the server responds, polling off the main
+    /// thread for up to `openWebUIServerTimeout`. If it never answers, the
+    /// app stays raised. A missing or invalid chat id just launches/raises
+    /// the app.
     private static func openOpenWebUIChat(
         chatId: String?,
         dismiss: () -> Void,
@@ -100,6 +106,11 @@ public enum SessionAction {
         remoteBrowserCoordinator: RemoteBrowserCoordinator?
     ) {
         let env = environment ?? TerminalController.environment
+        if env.handlerBundleId(forURL: OpenWebUI.openAppDeepLink) == OpenWebUI.bundleId {
+            dismiss()
+            env.openURL(chatId.flatMap(OpenWebUI.chatDeepLink(chatId:)) ?? OpenWebUI.openAppDeepLink)
+            return
+        }
         let root = env.openWebUIAppSupportRoot
         guard let chatId, let url = OpenWebUI.chatURL(chatId: chatId, appSupportRoot: root) else {
             dismiss()

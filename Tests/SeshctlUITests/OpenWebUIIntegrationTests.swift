@@ -96,6 +96,56 @@ struct OpenWebUIIntegrationTests {
         #expect(result.dismissed == 1)
     }
 
+    // MARK: - Deep link (desktop builds that register openwebui://)
+
+    private static let deepLink = URL(string: "openwebui://c/\(chatId)")!
+
+    @Test("desktop app handles openwebui://: Enter sends the deep link, not the browser")
+    @MainActor
+    func deepLinkWhenRegistered() throws {
+        let env = try Self.environment(serverUp: false)
+        env.urlSchemeHandlers["openwebui"] = OpenWebUI.bundleId
+        let session = Self.session()
+        let result = run(.activeSession(session), env: env)
+        #expect(env.openedURLs == [Self.deepLink])
+        #expect(result.marked == [session.id])
+        #expect(result.dismissed == 1)
+        #expect(Self.launches(env) == 0)
+        #expect(env.executedScripts.isEmpty)
+    }
+
+    @Test("deep link also covers closed rows and History results")
+    @MainActor
+    func deepLinkForClosedAndHistory() throws {
+        let env = try Self.environment()
+        env.urlSchemeHandlers["openwebui"] = OpenWebUI.bundleId
+        _ = run(.inactiveSession(Self.session(status: .completed)), env: env)
+        let recall = RecallResult(
+            agent: "openwebui", role: "user", sessionId: Self.chatId, project: "Open WebUI",
+            timestamp: 0, score: 1, resumeCmd: "", text: "hi")
+        _ = run(.recallResult(recall, matchedSession: nil), env: env)
+        #expect(env.openedURLs == [Self.deepLink, Self.deepLink])
+    }
+
+    @Test("deep link with an invalid id just raises the app")
+    @MainActor
+    func deepLinkInvalidIdRaisesApp() throws {
+        let env = try Self.environment()
+        env.urlSchemeHandlers["openwebui"] = OpenWebUI.bundleId
+        let result = run(.activeSession(Self.session(conversationId: "../x")), env: env)
+        #expect(env.openedURLs == [URL(string: "openwebui://open")!])
+        #expect(result.dismissed == 1)
+    }
+
+    @Test("openwebui:// handled by some other app: keep the browser path")
+    @MainActor
+    func deepLinkIgnoredForOtherHandler() throws {
+        let env = try Self.environment()
+        env.urlSchemeHandlers["openwebui"] = "com.github.Electron"
+        _ = run(.activeSession(Self.session()), env: env)
+        #expect(env.openedURLs == [Self.expectedURL])
+    }
+
     private static func launches(_ env: MockSystemEnvironment) -> Int {
         env.shellCommands.filter { $0.0 == "/usr/bin/open" && $0.1 == ["-b", OpenWebUI.bundleId] }.count
     }
