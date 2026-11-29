@@ -98,7 +98,7 @@ struct SessionTreeView: View {
                 awaySummary: viewModel.awaySummariesById[session.id] ?? viewModel.latestAssistantById[session.id],
                 title: viewModel.titlesById[session.id],
                 isSelected: isSelected,
-                modelPill: viewModel.modelPill(for: session),
+                modelPill: ModelPill.isShown ? viewModel.modelPill(for: session) : nil,
                 titleSuggestion: viewModel.titleSuggestionsById[session.id],
                 // Tree view has no time-based section headers, so the age
                 // slot does the day-context work itself via relative-day
@@ -125,7 +125,7 @@ struct SessionTreeView: View {
                 hostApp: hostAppResolver.claudeDesktopApp(),
                 showAgentBadge: showAgentBadge,
                 awaySummary: connectionStore.remoteAwaySummariesById[remote.id],
-                modelPill: viewModel.modelPill(for: remote),
+                modelPill: ModelPill.isShown ? viewModel.modelPill(for: remote) : nil,
                 yesterdayStyle: .relativeDay
             )
         }
