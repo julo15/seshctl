@@ -44,7 +44,8 @@ struct OpenWebUIFixture {
         id: String, title: String? = "Chat", created: Int64 = 1_000, updated: Int64,
         archived: Bool = false, lastRead: Int64? = nil, models: [String] = ["gpt-oss:20b"],
         workingDirectory: String? = nil, chatJSON: String? = nil,
-        messages: [Message] = [], current: String? = nil
+        messages: [Message] = [], current: String? = nil,
+        prefixedIds: Bool = true
     ) throws {
         let queue = try DatabaseQueue(path: databaseURL.path)
         var chat: [String: Any] = ["id": id, "models": models]
@@ -62,7 +63,8 @@ struct OpenWebUIFixture {
                 try db.execute(sql: """
                     INSERT INTO chat_message (id, chat_id, role, parent_id, content, model_id, done, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, arguments: [m.id, id, m.role, m.parent, content, m.model, m.done, m.created, m.updated ?? m.created])
+                    """, arguments: [prefixedIds ? "\(id)-\(m.id)" : m.id, id, m.role, m.parent, content,
+                                    m.model, m.done, m.created, m.updated ?? m.created])
             }
         }
     }
@@ -71,8 +73,8 @@ struct OpenWebUIFixture {
     func finish(messageId: String, content: String, at time: Int64) throws {
         let json = String(data: try JSONSerialization.data(withJSONObject: content, options: [.fragmentsAllowed]), encoding: .utf8)!
         try DatabaseQueue(path: databaseURL.path).write { db in
-            try db.execute(sql: "UPDATE chat_message SET content = ?, done = 1, updated_at = ? WHERE id = ?",
-                           arguments: [json, time, messageId])
+            try db.execute(sql: "UPDATE chat_message SET content = ?, done = 1, updated_at = ? WHERE id = ? OR id = chat_id || '-' || ?",
+                           arguments: [json, time, messageId, messageId])
         }
     }
 
@@ -81,6 +83,10 @@ struct OpenWebUIFixture {
             try db.execute(sql: "UPDATE chat SET title = ?, updated_at = ? WHERE id = ?", arguments: [title, time, chatId])
         }
     }
+
+    // Real databases store `chat_message.id` as `<chat id>-<message id>`
+    // while `parent_id` and `current_message_id` hold the bare id;
+    // `prefixedIds: false` writes the bare form some versions may use.
 
     /// One finished exchange: a user ask and an assistant reply.
     static func exchange(ask: String, reply: String, at time: Int64, done: Bool = true, prefix: String = "m") -> [Message] {

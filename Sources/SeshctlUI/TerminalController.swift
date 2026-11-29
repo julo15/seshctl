@@ -63,11 +63,16 @@ public protocol SystemEnvironment: Sendable {
     /// `OpenWebUI.defaultAppSupportRoot`), read for the web UI's port. Tests
     /// point it at a temp directory.
     var openWebUIAppSupportRoot: URL { get }
+
+    /// Whether something accepts connections on `127.0.0.1:<port>` (see
+    /// `LocalPortProbe`). Tests stub it.
+    func isLocalPortOpen(_ port: Int) -> Bool
 }
 
 extension SystemEnvironment {
     public var claudeDesktopSessionsRoot: URL { ClaudeDesktopApp.defaultLocalSessionsRoot }
     public var openWebUIAppSupportRoot: URL { OpenWebUI.defaultAppSupportRoot }
+    public func isLocalPortOpen(_ port: Int) -> Bool { LocalPortProbe.isOpen(port: port) }
 }
 
 // MARK: - Real System Environment
@@ -333,7 +338,7 @@ public enum TerminalController {
         case .claude, .gemini:
             parts.append("--resume")
         case .cursor, .openWebUI:
-            return nil  // Unreachable — earlier switch already returned nil for .cursor.
+            return nil  // Unreachable — earlier switch already returned nil for these.
         }
         parts.append(conversationId)
 

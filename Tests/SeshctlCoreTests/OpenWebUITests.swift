@@ -44,7 +44,8 @@ struct OpenWebUIFixture {
         id: String, title: String? = "Chat", created: Int64 = 1_000, updated: Int64,
         archived: Bool = false, lastRead: Int64? = nil, models: [String] = ["gpt-oss:20b"],
         workingDirectory: String? = nil, chatJSON: String? = nil,
-        messages: [Message] = [], current: String? = nil
+        messages: [Message] = [], current: String? = nil,
+        prefixedIds: Bool = true
     ) throws {
         let queue = try DatabaseQueue(path: databaseURL.path)
         var chat: [String: Any] = ["id": id, "models": models]
@@ -62,7 +63,8 @@ struct OpenWebUIFixture {
                 try db.execute(sql: """
                     INSERT INTO chat_message (id, chat_id, role, parent_id, content, model_id, done, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, arguments: [m.id, id, m.role, m.parent, content, m.model, m.done, m.created, m.updated ?? m.created])
+                    """, arguments: [prefixedIds ? "\(id)-\(m.id)" : m.id, id, m.role, m.parent, content,
+                                    m.model, m.done, m.created, m.updated ?? m.created])
             }
         }
     }
@@ -71,8 +73,8 @@ struct OpenWebUIFixture {
     func finish(messageId: String, content: String, at time: Int64) throws {
         let json = String(data: try JSONSerialization.data(withJSONObject: content, options: [.fragmentsAllowed]), encoding: .utf8)!
         try DatabaseQueue(path: databaseURL.path).write { db in
-            try db.execute(sql: "UPDATE chat_message SET content = ?, done = 1, updated_at = ? WHERE id = ?",
-                           arguments: [json, time, messageId])
+            try db.execute(sql: "UPDATE chat_message SET content = ?, done = 1, updated_at = ? WHERE id = ? OR id = chat_id || '-' || ?",
+                           arguments: [json, time, messageId, messageId])
         }
     }
 
@@ -81,6 +83,10 @@ struct OpenWebUIFixture {
             try db.execute(sql: "UPDATE chat SET title = ?, updated_at = ? WHERE id = ?", arguments: [title, time, chatId])
         }
     }
+
+    // Real databases store `chat_message.id` as `<chat id>-<message id>`
+    // while `parent_id` and `current_message_id` hold the bare id;
+    // `prefixedIds: false` writes the bare form some versions may use.
 
     /// One finished exchange: a user ask and an assistant reply.
     static func exchange(ask: String, reply: String, at time: Int64, done: Bool = true, prefix: String = "m") -> [Message] {
@@ -202,6 +208,33 @@ struct OpenWebUITests {
         #expect(chat.lastReadAt?.timeIntervalSince1970 == TimeInterval(now - 20))
     }
 
+    @Test("reader takes the activity time from the reply when the chat row lags it")
+    func readerActivityTime() throws {
+        let fixture = try OpenWebUIFixture()
+        let now: Int64 = 2_000_000_000
+        // Open WebUI saves the chat when the ask is sent; the reply lands later.
+        try fixture.addChat(id: "lagging", updated: now - 100,
+                            messages: OpenWebUIFixture.exchange(ask: "q", reply: "r", at: now - 5))
+        try fixture.addChat(id: "newer-row", updated: now - 50)
+        let chats = try #require(OpenWebUIChatReader(databaseURL: fixture.databaseURL)
+            .chats(now: Date(timeIntervalSince1970: TimeInterval(now))))
+        #expect(chats.map(\.id) == ["lagging", "newer-row"])
+        #expect(chats.first?.updatedAt.timeIntervalSince1970 == TimeInterval(now - 5))
+    }
+
+    @Test("reader joins messages stored under bare ids too")
+    func readerBareIds() throws {
+        let fixture = try OpenWebUIFixture()
+        let now: Int64 = 2_000_000_000
+        try fixture.addChat(id: "bare", updated: now - 1,
+                            messages: OpenWebUIFixture.exchange(ask: "q", reply: "r", at: now - 1),
+                            prefixedIds: false)
+        let chat = try #require(OpenWebUIChatReader(databaseURL: fixture.databaseURL)
+            .chats(now: Date(timeIntervalSince1970: TimeInterval(now)))?.first)
+        #expect(chat.lastAsk == "q")
+        #expect(chat.lastReply == "r")
+    }
+
     @Test("reader: streaming reply, user-leaf chat, empty chat and malformed chat JSON")
     func readerEdgeShapes() throws {
         let fixture = try OpenWebUIFixture()
@@ -238,6 +271,43 @@ struct OpenWebUITests {
         let chats = try #require(OpenWebUIChatReader(databaseURL: fixture.databaseURL)
             .chats(now: Date(timeIntervalSince1970: TimeInterval(now))))
         #expect(chats.map(\.id) == ["recent"])
+    }
+
+    @Test("reader: an unreadable database returns nil, even after a good read")
+    func readerFailedRead() throws {
+        let fixture = try OpenWebUIFixture()
+        let now: Int64 = 2_000_000_000
+        try fixture.addChat(id: "first", updated: now - 1)
+        let reader = OpenWebUIChatReader(databaseURL: fixture.databaseURL)
+        let at = Date(timeIntervalSince1970: TimeInterval(now))
+        #expect(reader.chats(now: at)?.map(\.id) == ["first"])
+
+        for suffix in ["-wal", "-shm"] {
+            try? FileManager.default.removeItem(atPath: fixture.databaseURL.path + suffix)
+        }
+        try Data("not a database".utf8).write(to: fixture.databaseURL)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+                                              ofItemAtPath: fixture.databaseURL.path)
+        #expect(reader.chats(now: at) == nil)
+        #expect(reader.chats(now: at) == nil)
+    }
+
+    @Test("reader: a database without Open WebUI's tables returns nil")
+    func readerWrongSchema() throws {
+        let fixture = try OpenWebUIFixture()
+        try DatabaseQueue(path: fixture.databaseURL.path).write { db in
+            try db.execute(sql: "DROP TABLE chat_message")
+        }
+        #expect(OpenWebUIChatReader(databaseURL: fixture.databaseURL).chats() == nil)
+    }
+
+    @Test("reader: a bad port in config.json falls back to 8080")
+    func badPortConfig() throws {
+        let fixture = try OpenWebUIFixture()
+        for body in ["not json", #"{"localServer":{"port":"8081"}}"#, #"{"localServer":{}}"#, #"{"localServer":{"port":0}}"#] {
+            try body.write(to: fixture.root.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
+            #expect(OpenWebUI.baseURL(appSupportRoot: fixture.root).port == 8080)
+        }
     }
 
     @Test("reader honours its limit, newest first")
@@ -277,6 +347,36 @@ struct OpenWebUITests {
         // A changed mtime triggers a read.
         try pin(Date(timeIntervalSince1970: 1_600_000_000))
         #expect(reader.chats(now: at)?.map(\.id) == ["second", "first"])
+    }
+
+    // MARK: - Port probe
+
+    @Test("LocalPortProbe sees a listening loopback port, not a closed one")
+    func portProbe() throws {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        #expect(fd >= 0)
+        defer { close(fd) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = 0
+        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        #expect(bound == 0)
+        #expect(listen(fd, 1) == 0)
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        }
+        let port = Int(UInt16(bigEndian: address.sin_port))
+        #expect(LocalPortProbe.isOpen(port: port))
+
+        close(fd)
+        #expect(!LocalPortProbe.isOpen(port: port))
+        #expect(!LocalPortProbe.isOpen(port: 0))
+        #expect(!LocalPortProbe.isOpen(port: 70_000))
     }
 
     // MARK: - Sync into sessions

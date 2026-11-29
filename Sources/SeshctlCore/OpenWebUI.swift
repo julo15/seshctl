@@ -69,6 +69,14 @@ public enum OpenWebUI {
         return baseURL(appSupportRoot: appSupportRoot).appendingPathComponent("c").appendingPathComponent(chatId)
     }
 
+    /// A chat title fit for a headline: trimmed, and nil when it's blank or
+    /// still `placeholderTitle`.
+    public static func displayTitle(_ title: String?) -> String? {
+        guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !title.isEmpty, title != placeholderTitle else { return nil }
+        return title
+    }
+
     /// Open the database read-only. Open WebUI runs it in WAL mode and keeps
     /// writing while we read; a read-only connection never takes a write lock
     /// and never checkpoints the app's WAL.
@@ -164,11 +172,7 @@ public struct OpenWebUIChat: Sendable, Equatable {
     }
 
     /// The headline: the chat's title, unless it's still the placeholder.
-    public var displayTitle: String? {
-        guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !title.isEmpty, title != OpenWebUI.placeholderTitle else { return nil }
-        return title
-    }
+    public var displayTitle: String? { OpenWebUI.displayTitle(title) }
 
     /// Where the row's folder label comes from: the chat's working directory
     /// when it has one, else the app's name (so tree mode groups the chats
@@ -194,7 +198,7 @@ public final class OpenWebUIChatReader {
     private var lastSignature: [Date?]?
     private var cached: [OpenWebUIChat]?
 
-    public init(databaseURL: URL, window: TimeInterval = 14 * 24 * 3600, limit: Int = 100) {
+    public init(databaseURL: URL, window: TimeInterval = 14 * 24 * 3600, limit: Int = 20) {
         self.databaseURL = databaseURL
         self.window = window
         self.limit = limit
@@ -231,6 +235,10 @@ public final class OpenWebUIChatReader {
     /// One query: recent non-archived chats joined to the current leaf
     /// message (`current_message_id`) and its parent, which give the last
     /// ask, the last reply, the model and whether a reply is streaming.
+    ///
+    /// `chat_message.id` is `<chat id>-<message id>` (server 0.13.5), but
+    /// `current_message_id` and `parent_id` hold the bare message id, so the
+    /// joins try the prefixed form first and the bare one second.
     func read(since: Date) throws -> [OpenWebUIChat] {
         let queue = try OpenWebUI.openReadOnly(databaseURL: databaseURL)
         return try queue.read { db in
@@ -240,12 +248,15 @@ public final class OpenWebUIChatReader {
                        CASE WHEN json_valid(c.chat) THEN json_extract(c.chat, '$.working_directory') END AS working_directory,
                        leaf.role AS leaf_role, leaf.content AS leaf_content,
                        leaf.model_id AS leaf_model, leaf.done AS leaf_done,
+                       leaf.updated_at AS leaf_updated_at,
                        parent.role AS parent_role, parent.content AS parent_content
                 FROM chat c
-                LEFT JOIN chat_message leaf ON leaf.id = c.current_message_id
-                LEFT JOIN chat_message parent ON parent.id = leaf.parent_id
+                LEFT JOIN chat_message leaf
+                       ON leaf.id IN (c.id || '-' || c.current_message_id, c.current_message_id)
+                LEFT JOIN chat_message parent
+                       ON parent.id IN (c.id || '-' || leaf.parent_id, leaf.parent_id)
                 WHERE COALESCE(c.archived, 0) = 0 AND c.updated_at >= ?
-                ORDER BY c.updated_at DESC
+                ORDER BY MAX(c.updated_at, COALESCE(leaf.updated_at, 0)) DESC
                 LIMIT ?
                 """, arguments: [Int64(since.timeIntervalSince1970), limit])
             return rows.compactMap(Self.chat(from:))
@@ -254,7 +265,9 @@ public final class OpenWebUIChatReader {
 
     static func chat(from row: Row) -> OpenWebUIChat? {
         guard let id: String = row["id"], OpenWebUI.isValidChatId(id) else { return nil }
-        let updated: Int64 = row["updated_at"] ?? 0
+        // A finished reply updates its message, not the chat: the chat's
+        // `updated_at` lagged the reply by up to ~100s in real databases.
+        let updated: Int64 = max(row["updated_at"] ?? 0, row["leaf_updated_at"] ?? 0)
         let created: Int64 = row["created_at"] ?? updated
         let lastRead: Int64? = row["last_read_at"]
         let leafRole: String? = row["leaf_role"]

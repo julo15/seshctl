@@ -7,6 +7,13 @@ import Testing
 
 @Suite("Open WebUI integration", .serialized)
 struct OpenWebUIIntegrationTests {
+    init() {
+        // The server wait runs on a background queue in production; run it
+        // inline so assertions see its result.
+        SessionAction.openWebUIWaitExecutor = { $0() }
+        SessionAction.openWebUISleep = { _ in }
+    }
+
     private static let chatId = "abf8c785-3225-4438-8df2-087c6199e479"
 
     private static func session(tool: SessionTool = .openWebUI, conversationId: String? = chatId, status: SessionStatus = .idle) -> Session {
@@ -19,10 +26,12 @@ struct OpenWebUIIntegrationTests {
     }
 
     /// A mock with no browsers running, so the browser path ends at
-    /// `env.openURL`, and an Open WebUI config on port 3123.
-    private static func environment() throws -> MockSystemEnvironment {
+    /// `env.openURL`, and an Open WebUI config on port 3123. The server
+    /// answers unless `serverUp` is false.
+    private static func environment(serverUp: Bool = true) throws -> MockSystemEnvironment {
         let env = MockSystemEnvironment()
         env.runningApps = []
+        env.localPortProbe = { $0 == 3123 && serverUp }
         let fixture = try OpenWebUIFixture()
         try #"{"localServer":{"port":3123}}"#.write(
             to: fixture.root.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
@@ -83,19 +92,86 @@ struct OpenWebUIIntegrationTests {
         let env = try Self.environment()
         let result = run(.activeSession(Self.session(conversationId: "../x")), env: env)
         #expect(env.openedURLs.isEmpty)
-        #expect(env.activatedApps == [OpenWebUI.bundleId])
+        #expect(Self.launches(env) == 1)
         #expect(result.dismissed == 1)
     }
 
-    @Test("fork and other tools are not routed to Open WebUI")
-    func routingScope() {
-        #expect(SessionAction.openWebUIChat(for: .forkSession(Self.session())) == nil)
-        #expect(SessionAction.openWebUIChat(for: .activeSession(Self.session(tool: .claude))) == nil)
-        #expect(SessionAction.openWebUIChat(for: .openRemote(Self.expectedURL)) == nil)
-        let claudeResult = RecallResult(agent: "claude", role: "user", sessionId: "x", project: "/tmp",
-                                        timestamp: 0, score: 1, resumeCmd: "claude --resume x", text: "hi")
-        #expect(SessionAction.openWebUIChat(for: .recallResult(claudeResult, matchedSession: nil)) == nil)
-        #expect(SessionAction.openWebUIChat(for: .inactiveSession(Self.session(conversationId: nil)))?.chatId == "")
+    private static func launches(_ env: MockSystemEnvironment) -> Int {
+        env.shellCommands.filter { $0.0 == "/usr/bin/open" && $0.1 == ["-b", OpenWebUI.bundleId] }.count
+    }
+
+    @Test("server down: launch the app, then open the chat once the server answers")
+    @MainActor
+    func serverDownThenUp() throws {
+        let env = try Self.environment()
+        var probes = 0
+        env.localPortProbe = { port in
+            probes += 1
+            return port == 3123 && probes >= 3
+        }
+        let result = run(.activeSession(Self.session()), env: env)
+        #expect(Self.launches(env) == 1)
+        #expect(env.openedURLs == [Self.expectedURL])
+        #expect(result.dismissed == 1)
+        #expect(probes == 3)
+    }
+
+    @Test("server never answers: the app is launched and no browser tab opens")
+    @MainActor
+    func serverNeverUp() throws {
+        let env = try Self.environment(serverUp: false)
+        var probes = 0
+        env.localPortProbe = { _ in probes += 1; return false }
+        let result = run(.inactiveSession(Self.session(status: .completed)), env: env)
+        #expect(Self.launches(env) == 1)
+        #expect(env.openedURLs.isEmpty)
+        #expect(result.dismissed == 1)
+        let attempts = Int((SessionAction.openWebUIServerTimeout / SessionAction.openWebUIServerPollInterval).rounded(.up))
+        #expect(probes == 1 + attempts)
+    }
+
+    @Test("server up: no launch")
+    @MainActor
+    func serverUpNoLaunch() throws {
+        let env = try Self.environment()
+        _ = run(.activeSession(Self.session()), env: env)
+        #expect(Self.launches(env) == 0)
+    }
+
+    @Test("Enter through a real browser coordinator reaches the browser stack")
+    @MainActor
+    func throughCoordinator() throws {
+        let env = try Self.environment()
+        // Every browser script misses, so the coordinator ends at either
+        // its open-tab script or `env.openURL`, depending on the host's
+        // default browser. Either way the chat URL must reach it.
+        env.appleScriptOutputProvider = { _ in "" }
+        var dismissed = 0
+        SessionAction.execute(
+            target: .activeSession(Self.session()), markRead: { _ in }, rememberFocused: { _ in },
+            dismiss: { dismissed += 1 }, environment: env, remoteBrowserCoordinator: RemoteBrowserCoordinator())
+        #expect(dismissed == 1)
+        #expect(env.openedURLs == [Self.expectedURL]
+                || env.executedScripts.contains { $0.contains(Self.expectedURL.absoluteString) })
+    }
+
+    @Test("fork isn't routed to Open WebUI")
+    @MainActor
+    func forkNotRouted() throws {
+        let env = try Self.environment()
+        let result = run(.forkSession(Self.session()), env: env)
+        #expect(env.openedURLs.isEmpty)
+        #expect(Self.launches(env) == 0)
+        #expect(result.dismissed == 1)
+    }
+
+    @Test("a row with no chat id raises the app")
+    @MainActor
+    func missingChatId() throws {
+        let env = try Self.environment()
+        _ = run(.inactiveSession(Self.session(conversationId: nil)), env: env)
+        #expect(env.openedURLs.isEmpty)
+        #expect(Self.launches(env) == 1)
     }
 
     @Test("no resume command, display name and badge")
@@ -143,6 +219,27 @@ struct OpenWebUIIntegrationTests {
         let vm = SessionListViewModel(database: db, enableGC: false)
         vm.refresh()
         #expect(vm.sessions.isEmpty)
+    }
+
+    @Test("a failed sync is logged and the refresh carries on")
+    @MainActor
+    func syncFailureDoesNotBreakRefresh() throws {
+        let fixture = try OpenWebUIFixture()
+        let now = Int64(Date().timeIntervalSince1970)
+        try fixture.addChat(id: "blocked", updated: now - 30)
+        let db = try SeshctlDatabase.temporary()
+        try db.startSession(tool: .claude, directory: "/tmp/a", pid: Int(getpid()))
+        try db.dbPool.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER block_openwebui BEFORE INSERT ON sessions WHEN NEW.tool = 'openwebui'
+                BEGIN SELECT RAISE(ABORT, 'blocked'); END
+                """)
+        }
+        let vm = SessionListViewModel(database: db, enableGC: false,
+                                      openWebUIReader: OpenWebUIChatReader(databaseURL: fixture.databaseURL))
+        vm.refresh()
+        #expect(vm.error == nil)
+        #expect(vm.sessions.map(\.tool) == [.claude])
     }
 
     @Test("a missing database leaves existing rows alone")

@@ -76,6 +76,9 @@ final class MockSystemEnvironment: SystemEnvironment, @unchecked Sendable {
     }
     func appBundleURL(forBundleId bundleId: String) -> URL? { appBundleURLs[bundleId] }
     func openURL(_ url: URL) { openedURLs.append(url) }
+    /// Answers `isLocalPortOpen`. Closed by default.
+    var localPortProbe: (Int) -> Bool = { _ in false }
+    func isLocalPortOpen(_ port: Int) -> Bool { localPortProbe(port) }
 }
 
 // MARK: - App Discovery Tests

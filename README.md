@@ -118,7 +118,7 @@ Accounts with Google-only sign-in: add an email/password or passkey on claude.ai
 | Codex | Full | Full | Hooks stay inert until you approve them once — see [Codex hook trust](#codex-hook-trust) |
 | Cursor (1.7+) | Full | None | Workspace focus works out of the box; chat-thread focus needs the bundled companion extension (auto-installed from the in-app **Editor Integrations** window) |
 | Gemini | None | None | CLI-only tracking via `seshctl-cli start --tool gemini` |
-| Open WebUI (desktop app) | None (polled) | Search only | Chats from the last 14 days appear as rows and are found by History search. **Enter** opens the chat at `http://127.0.0.1:<port>/c/<id>` in your browser, because the desktop app can't be told to open a chat. Sign in to the web UI there once. Docker installs aren't supported: their database is inside the container |
+| Open WebUI (desktop app) | None (polled) | Search only | The 20 most recent chats from the last 14 days appear as rows, and every chat is found by History search. **Enter** opens the chat at `http://127.0.0.1:<port>/c/<id>` in your browser, because the desktop app can't be told to open a chat. If the app isn't running, Enter launches it first and opens the chat once its server is up. Sign in to the web UI there once. Docker installs aren't supported: their database is inside the container |
 
 #### Codex hook trust
 

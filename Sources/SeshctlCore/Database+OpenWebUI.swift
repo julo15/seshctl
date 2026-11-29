@@ -2,6 +2,9 @@ import Foundation
 import GRDB
 
 extension SeshctlDatabase {
+    /// Row previews keep the first 500 characters, like the hook-fed rows.
+    private static func clipPreview(_ text: String) -> String { String(text.prefix(500)) }
+
     /// Mirror Open WebUI chats into `sessions`, one row per chat.
     ///
     /// Open WebUI has no hooks, so this is how its chats become panel rows.
@@ -49,8 +52,8 @@ extension SeshctlDatabase {
                         session.updatedAt = chat.updatedAt
                     }
                     session.directory = chat.sessionDirectory
-                    session.lastAsk = chat.lastAsk.map { String($0.prefix(500)) }
-                    session.lastReply = chat.lastReply.map { String($0.prefix(500)) }
+                    session.lastAsk = chat.lastAsk.map(Self.clipPreview)
+                    session.lastReply = chat.lastReply.map(Self.clipPreview)
                     session.startedAt = chat.createdAt
                     if let read = chat.lastReadAt, read > (session.lastReadAt ?? .distantPast) {
                         session.lastReadAt = read
@@ -67,8 +70,8 @@ extension SeshctlDatabase {
                         directory: chat.sessionDirectory,
                         launchDirectory: nil,
                         hostWorkspaceFolder: nil,
-                        lastAsk: chat.lastAsk.map { String($0.prefix(500)) },
-                        lastReply: chat.lastReply.map { String($0.prefix(500)) },
+                        lastAsk: chat.lastAsk.map(Self.clipPreview),
+                        lastReply: chat.lastReply.map(Self.clipPreview),
                         status: status,
                         pid: nil,
                         hostAppBundleId: OpenWebUI.bundleId,

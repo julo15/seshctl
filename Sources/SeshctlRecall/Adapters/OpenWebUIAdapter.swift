@@ -103,9 +103,7 @@ public struct OpenWebUIAdapter: Adapter {
             let updated: Int64 = row["updated_at"] ?? 0
             next.chatUpdatedAt = max(next.chatUpdatedAt, updated)
             guard let chatId: String = row["id"], OpenWebUI.isValidChatId(chatId),
-                  let title = OpenWebUIChat(
-                      id: chatId, title: row["title"], createdAt: Date(), updatedAt: Date()
-                  ).displayTitle else { continue }
+                  let title = OpenWebUI.displayTitle(row["title"]) else { continue }
             titles.append(IndexedTitle(agent: name, sessionID: chatId, aiTitle: title, customTitle: nil))
         }
         return (entries, titles, next)

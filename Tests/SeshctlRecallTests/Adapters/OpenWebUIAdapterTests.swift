@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 
 import SeshctlCore
@@ -71,6 +72,21 @@ struct OpenWebUIAdapterTests {
         let third = try await adapter.loadWithTitles(cursor: second.newCursor)
         #expect(third.entries.map(\.text) == ["final answer"])
         #expect(OpenWebUIAdapter.decodeCursor(third.newCursor) == OpenWebUIAdapter.decodeCursor(second.newCursor))
+    }
+
+    @Test("a schema it can't read: no entries, cursor kept for the next pass")
+    func schemaMismatchKeepsCursor() async throws {
+        let fixture = try OpenWebUIFixture()
+        try fixture.addChat(id: "c", updated: 100,
+                            messages: OpenWebUIFixture.exchange(ask: "q", reply: "r", at: 100))
+        try await DatabaseQueue(path: fixture.databaseURL.path).write { db in
+            try db.execute(sql: "ALTER TABLE chat_message RENAME TO chat_message_v2")
+        }
+        let cursor = OpenWebUIAdapter.encodeCursor(.init(messageUpdatedAt: 50, chatUpdatedAt: 40))
+        let load = try await OpenWebUIAdapter(databaseURL: fixture.databaseURL).loadWithTitles(cursor: cursor)
+        #expect(load.entries.isEmpty)
+        #expect(load.titles.isEmpty)
+        #expect(OpenWebUIAdapter.decodeCursor(load.newCursor) == .init(messageUpdatedAt: 50, chatUpdatedAt: 40))
     }
 
     @Test("a corrupt cursor starts over")
