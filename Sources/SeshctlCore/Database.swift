@@ -18,8 +18,9 @@ public struct SeshctlDatabase: Sendable {
         // fires SessionStart and UserPromptSubmit in the same second. GRDB's
         // default fails a colliding write at once (SQLITE_BUSY); a hook that
         // fails is silent, and a lost start left a row with no conversation
-        // id. Wait instead. Writes are short; the longest is a 500-row
-        // History insert.
+        // id. Wait instead. Steady-state writes are short (the longest is a
+        // 500-row History insert); a long migration after an upgrade can
+        // still outlast this.
         config.busyMode = .timeout(3)
         config.prepareDatabase { db in
             // WAL mode for concurrent read/write safety
@@ -472,18 +473,51 @@ public struct SeshctlDatabase: Sendable {
         hostWorkspaceFolder: String? = nil
     ) throws -> Session {
         try dbPool.write { db in
-            // End any existing active session for this pid+tool
             let existing = try Session
                 .filter(Column("pid") == pid)
                 .filter(Column("tool") == tool.rawValue)
                 .filter(Self.activeStatusFilter)
+                .order(Column("started_at").desc)
                 .fetchAll(db)
 
             let now = Date()
-            for var session in existing {
+
+            // Adopt the active row when it's this same conversation: either
+            // one an earlier hook's `updateSession` created before this start
+            // landed (no conversation id yet; the Claude desktop app fires
+            // SessionStart and UserPromptSubmit in the same second), or this
+            // conversation's own row (SessionStart fires again after a
+            // compaction). Keep its status and ask; fill in what start knows.
+            let adopted: Session? = conversationId.flatMap { conversationId in
+                existing.first {
+                    $0.conversationId == nil || $0.conversationId == conversationId
+                }
+            }
+
+            // End every other active session for this pid+tool.
+            for var session in existing where session.id != adopted?.id {
                 session.status = .completed
                 session.updatedAt = now
                 try session.update(db)
+            }
+
+            if var session = adopted {
+                session.conversationId = conversationId
+                session.directory = directory
+                session.launchDirectory = session.launchDirectory ?? launchDirectory ?? directory
+                session.hostWorkspaceFolder = session.hostWorkspaceFolder ?? hostWorkspaceFolder
+                if session.hostAppBundleId == nil {
+                    session.hostAppBundleId = hostAppBundleId
+                    session.hostAppName = hostAppName
+                }
+                session.windowId = windowId ?? session.windowId
+                session.transcriptPath = transcriptPath ?? session.transcriptPath
+                session.gitRepoName = gitRepoName ?? session.gitRepoName
+                session.gitBranch = gitBranch ?? session.gitBranch
+                session.launchArgs = session.launchArgs ?? launchArgs
+                session.updatedAt = now
+                try session.update(db)
+                return session
             }
 
             let session = Session(

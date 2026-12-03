@@ -101,9 +101,9 @@ public actor VectorStore {
     /// row, so it's keyword-searchable as soon as this returns.
     ///
     /// Writes in transactions of `insertTextBatchSize` rows. A first run
-    /// inserts the whole history (16k+ rows, each with FTS work), and the
-    /// database has no busy timeout, so one long transaction would make the
-    /// hooks' session-status writes fail for its whole duration.
+    /// inserts the whole history (16k+ rows, each with FTS work). Hooks wait
+    /// for the write lock only up to the busy timeout (`SeshctlDatabase.init`),
+    /// so one long transaction would outlast it and fail their writes.
     ///
     /// - Returns: the row ids of the entries that were actually inserted.
     @discardableResult
@@ -350,8 +350,7 @@ public actor VectorStore {
     /// call. Cheap after the first run: only new sessions lack a row.
     ///
     /// The scan and the name computation run in a read, off the write lock
-    /// (the database has no busy timeout, so a long write fails hook
-    /// writes). The inserts follow in `fallbackTitleBatchSize`-row
+    /// (a write held longer than the busy timeout fails hook writes). The inserts follow in `fallbackTitleBatchSize`-row
     /// transactions, each skipping a session that gained a real title or a
     /// fallback since the read. `INSERT OR REPLACE` is off limits here: it
     /// wouldn't fire the delete triggers that keep `title_fts` in step.
