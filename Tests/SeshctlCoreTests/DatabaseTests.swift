@@ -25,6 +25,45 @@ struct DatabaseTests {
         #expect(!session.id.isEmpty)
     }
 
+    // Hooks run as separate processes, so two can write at once. The desktop
+    // app fires SessionStart and UserPromptSubmit in the same second; without
+    // a busy timeout, start failed with SQLITE_BUSY and the session lost its
+    // conversation id.
+    @Test("Start waits for another process's write instead of failing")
+    func startWaitsForConcurrentWriter() throws {
+        let db = try SeshctlDatabase.temporary()
+        let other = try DatabaseQueue(path: db.dbPool.path)
+
+        let locked = DispatchSemaphore(value: 0)
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var holderError: Error?
+        DispatchQueue.global().async {
+            do {
+                try other.write { _ in
+                    locked.signal()
+                    Thread.sleep(forTimeInterval: 0.3)
+                }
+            } catch {
+                holderError = error
+                locked.signal()
+            }
+            done.signal()
+        }
+        // Bounded, so a holder that fails can't hang the suite.
+        #expect(locked.wait(timeout: .now() + 5) == .success)
+
+        let start = Date()
+        let session = try db.startSession(
+            tool: .claude, directory: "/tmp", pid: 1234,
+            conversationId: "conv-abc"
+        )
+        #expect(session.conversationId == "conv-abc")
+        // It waited for the other connection's lock rather than racing it.
+        #expect(Date().timeIntervalSince(start) >= 0.2)
+        #expect(done.wait(timeout: .now() + 5) == .success)
+        #expect(holderError == nil)
+    }
+
     @Test("Start with conversation ID")
     func startWithConversationId() throws {
         let db = try SeshctlDatabase.temporary()
@@ -50,6 +89,78 @@ struct DatabaseTests {
         // Second should be active
         let secondFetched = try db.getSession(id: second.id)
         #expect(secondFetched?.status == .idle)
+    }
+
+    // The desktop app fires SessionStart and UserPromptSubmit together, and
+    // the prompt's update usually lands first, lazily creating a bare row.
+    @Test("Start adopts a row an update created for the same pid")
+    func startAdoptsLazyRow() throws {
+        let db = try SeshctlDatabase.temporary()
+        let lazy = try db.updateSession(
+            pid: 1234, tool: .claude, ask: "first prompt", status: .working,
+            directory: "/tmp/repo"
+        )
+
+        let started = try db.startSession(
+            tool: .claude, directory: "/tmp/repo", pid: 1234,
+            conversationId: "conv-abc",
+            hostAppBundleId: "com.anthropic.claudefordesktop", hostAppName: "Claude",
+            windowId: "win-1", transcriptPath: "/tmp/t.jsonl",
+            gitRepoName: "repo", gitBranch: "main",
+            launchArgs: "claude --flag", launchDirectory: "/tmp/repo"
+        )
+
+        #expect(started.id == lazy.id)
+        #expect(started.conversationId == "conv-abc")
+        #expect(started.hostAppBundleId == "com.anthropic.claudefordesktop")
+        #expect(started.hostAppName == "Claude")
+        #expect(started.windowId == "win-1")
+        #expect(started.transcriptPath == "/tmp/t.jsonl")
+        #expect(started.gitRepoName == "repo")
+        #expect(started.launchArgs == "claude --flag")
+        #expect(started.launchDirectory == "/tmp/repo")
+        // What the prompt hook recorded survives.
+        #expect(started.status == .working)
+        #expect(started.lastAsk == "first prompt")
+        // Compare stored values: the row keeps millisecond precision.
+        #expect(started.startedAt == (try db.getSession(id: lazy.id))?.startedAt)
+
+        let rows = try db.listSessions().filter { $0.pid == 1234 }
+        #expect(rows.count == 1)
+    }
+
+    // SessionStart fires again for the same conversation (e.g. after a
+    // compaction) in the same process.
+    @Test("Start for the same conversation keeps the row")
+    func startSameConversationKeepsRow() throws {
+        let db = try SeshctlDatabase.temporary()
+        let first = try db.startSession(
+            tool: .claude, directory: "/tmp", pid: 1234, conversationId: "conv-abc"
+        )
+        try db.updateSession(pid: 1234, tool: .claude, ask: "hi", status: .working)
+
+        let again = try db.startSession(
+            tool: .claude, directory: "/tmp", pid: 1234, conversationId: "conv-abc"
+        )
+
+        #expect(again.id == first.id)
+        #expect(again.lastAsk == "hi")
+        #expect(again.status == .working)
+    }
+
+    @Test("Start for a different conversation in the same pid ends the old row")
+    func startNewConversationEndsOld() throws {
+        let db = try SeshctlDatabase.temporary()
+        let first = try db.startSession(
+            tool: .claude, directory: "/tmp", pid: 1234, conversationId: "conv-a"
+        )
+        let second = try db.startSession(
+            tool: .claude, directory: "/tmp", pid: 1234, conversationId: "conv-b"
+        )
+
+        #expect(second.id != first.id)
+        #expect(try db.getSession(id: first.id)?.status == .completed)
+        #expect(second.status == .idle)
     }
 
     @Test("Start does not end sessions for different pid")
