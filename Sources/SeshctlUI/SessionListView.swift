@@ -186,7 +186,7 @@ public struct SessionListView: View {
                 // Compute once per body pass — `hasMultipleAgentTypes`
                 // walks `orderedRows`; lifting it out of the per-row
                 // ViewBuilder avoids O(rows) walks per layout.
-                let showAgentBadge = viewModel.hasMultipleAgentTypes
+                let showAgentBadge = AgentBadgeSpec.isShown && viewModel.hasMultipleAgentTypes
 
                 // activeRows is sorted by sortTimestamp DESC so buckets appear
                 // in calendar-day order.

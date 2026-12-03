@@ -26,6 +26,8 @@ final class MockSystemEnvironment: SystemEnvironment, @unchecked Sendable {
     var appBundleURLs: [String: URL] = [:]
     var claudeDesktopSessionsRoot: URL = FileManager.default.temporaryDirectory
         .appendingPathComponent("no-claude-desktop-sessions-\(UUID().uuidString)", isDirectory: true)
+    var openWebUIAppSupportRoot: URL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("no-open-webui-\(UUID().uuidString)", isDirectory: true)
 
     /// Staged stdout responses for `runShellCommandCapturingStdout`. Each entry is
     /// matched against the (path, args) tuple in order; the first match wins and
@@ -73,7 +75,13 @@ final class MockSystemEnvironment: SystemEnvironment, @unchecked Sendable {
         return nil
     }
     func appBundleURL(forBundleId bundleId: String) -> URL? { appBundleURLs[bundleId] }
+    /// URL schemes some app handles, answering `canOpenURL(_:)`.
+    var openableSchemes: Set<String> = []
+    func canOpenURL(_ url: URL) -> Bool { url.scheme.map(openableSchemes.contains) ?? false }
     func openURL(_ url: URL) { openedURLs.append(url) }
+    /// Answers `isLocalPortOpen`. Closed by default.
+    var localPortProbe: (Int) -> Bool = { _ in false }
+    func isLocalPortOpen(_ port: Int) -> Bool { localPortProbe(port) }
 }
 
 // MARK: - App Discovery Tests

@@ -41,6 +41,22 @@ public enum SessionAction {
         remoteBrowserCoordinator: RemoteBrowserCoordinator? = nil
     ) {
         switch target {
+        case .activeSession(let session) where session.tool == .openWebUI,
+             .inactiveSession(let session) where session.tool == .openWebUI:
+            // Remember the row like a focused session, so reopening the
+            // panel lands on it. Opening a chat keeps its row (one per chat,
+            // updated in place), unlike a resume.
+            markRead(session)
+            rememberFocused(session)
+            openOpenWebUIChat(chatId: session.conversationId, dismiss: dismiss, environment: environment, remoteBrowserCoordinator: remoteBrowserCoordinator)
+
+        case .recallResult(let result, let matchedSession) where result.agent == SessionTool.openWebUI.rawValue:
+            if let matchedSession {
+                markRead(matchedSession)
+                rememberFocused(matchedSession)
+            }
+            openOpenWebUIChat(chatId: result.sessionId, dismiss: dismiss, environment: environment, remoteBrowserCoordinator: remoteBrowserCoordinator)
+
         case .activeSession(let session):
             focusActiveSession(session, markRead: markRead, rememberFocused: rememberFocused, dismiss: dismiss, environment: environment)
 
@@ -59,6 +75,85 @@ public enum SessionAction {
     }
 
     // MARK: - Private
+
+    /// How long Enter waits for the Open WebUI desktop app's server after
+    /// launching the app, before giving up and leaving the app raised.
+    static let openWebUIServerTimeout: TimeInterval = 15
+    static let openWebUIServerPollInterval: TimeInterval = 0.5
+
+    /// Runs the wait for the Open WebUI server off the main thread. Tests
+    /// swap in a synchronous closure, like `TerminalController.forkExecutor`.
+    nonisolated(unsafe) static var openWebUIWaitExecutor: (@escaping @Sendable () -> Void) -> Void = {
+        DispatchQueue.global(qos: .userInitiated).async(execute: $0)
+    }
+
+    /// Sleeps between server polls. Tests make it a no-op.
+    nonisolated(unsafe) static var openWebUISleep: @Sendable (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+
+    /// Open an Open WebUI chat.
+    ///
+    /// When an app handles `openwebui://` (Launch Services, via
+    /// `canOpenURL`), which desktop builds with deep-link support register,
+    /// send the deep link: the app opens the chat in its own window, launching
+    /// itself if needed. A missing or invalid chat id sends
+    /// `openwebui://open`, which just raises it.
+    ///
+    /// Older builds have no URL scheme, so the chat opens in the web UI the
+    /// app serves, through the same browser path as cloud sessions (so the
+    /// managed tab is reused). That server only runs while the app does.
+    /// When it isn't answering, launch the app (`open -b`, which also raises
+    /// it) and open the chat once the server responds, polling off the main
+    /// thread for up to `openWebUIServerTimeout`. If it never answers, the
+    /// app stays raised. A missing or invalid chat id just launches/raises
+    /// the app.
+    private static func openOpenWebUIChat(
+        chatId: String?,
+        dismiss: () -> Void,
+        environment: SystemEnvironment?,
+        remoteBrowserCoordinator: RemoteBrowserCoordinator?
+    ) {
+        let env = environment ?? TerminalController.environment
+        if env.canOpenURL(OpenWebUI.openAppDeepLink) {
+            dismiss()
+            env.openURL(chatId.flatMap(OpenWebUI.chatDeepLink(chatId:)) ?? OpenWebUI.openAppDeepLink)
+            return
+        }
+        let root = env.openWebUIAppSupportRoot
+        guard let chatId, let url = OpenWebUI.chatURL(chatId: chatId, appSupportRoot: root) else {
+            dismiss()
+            launchOpenWebUI(env)
+            return
+        }
+        let port = OpenWebUI.baseURL(appSupportRoot: root).port ?? OpenWebUI.defaultPort
+        if env.isLocalPortOpen(port) {
+            openRemote(url, dismiss: dismiss, environment: environment, remoteBrowserCoordinator: remoteBrowserCoordinator)
+            return
+        }
+        dismiss()
+        launchOpenWebUI(env)
+        let sleep = openWebUISleep
+        let attempts = Int((openWebUIServerTimeout / openWebUIServerPollInterval).rounded(.up))
+        let interval = openWebUIServerPollInterval
+        openWebUIWaitExecutor {
+            var ready = false
+            for _ in 0..<attempts {
+                sleep(interval)
+                if env.isLocalPortOpen(port) { ready = true; break }
+            }
+            guard ready else { return }
+            let open = {
+                MainActor.assumeIsolated {
+                    openRemote(url, dismiss: {}, environment: env, remoteBrowserCoordinator: remoteBrowserCoordinator)
+                }
+            }
+            if Thread.isMainThread { open() } else { DispatchQueue.main.async(execute: open) }
+        }
+    }
+
+    /// Launch the desktop app if it isn't running, and bring it forward.
+    private static func launchOpenWebUI(_ env: SystemEnvironment) {
+        env.runShellCommand("/usr/bin/open", args: ["-b", OpenWebUI.bundleId])
+    }
 
     private static func focusActiveSession(
         _ session: Session,

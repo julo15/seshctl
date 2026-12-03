@@ -609,6 +609,9 @@ final actor RecallStack {
             // not via a CLI. Return empty so the recall result row
             // doesn't show a misleading resume command.
             return ""
+        case .openWebUI:
+            // Opened in the web UI (`SessionAction`), not a CLI.
+            return ""
         }
     }
 

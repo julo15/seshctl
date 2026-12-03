@@ -51,6 +51,10 @@ public protocol SystemEnvironment: Sendable {
     /// app is not installed / not registered with Launch Services.
     func appBundleURL(forBundleId bundleId: String) -> URL?
 
+    /// Whether some installed app handles `url`'s scheme (Launch Services'
+    /// `urlForApplication(toOpen:)`).
+    func canOpenURL(_ url: URL) -> Bool
+
     /// Open a URL in the user's default handler (typically the default browser).
     func openURL(_ url: URL)
 
@@ -58,10 +62,21 @@ public protocol SystemEnvironment: Sendable {
     /// `ClaudeDesktopApp.defaultLocalSessionsRoot`). Tests point it at a
     /// temp directory.
     var claudeDesktopSessionsRoot: URL { get }
+
+    /// The Open WebUI desktop app's data folder (see
+    /// `OpenWebUI.defaultAppSupportRoot`), read for the web UI's port. Tests
+    /// point it at a temp directory.
+    var openWebUIAppSupportRoot: URL { get }
+
+    /// Whether something accepts connections on `127.0.0.1:<port>` (see
+    /// `LocalPortProbe`). Tests stub it.
+    func isLocalPortOpen(_ port: Int) -> Bool
 }
 
 extension SystemEnvironment {
     public var claudeDesktopSessionsRoot: URL { ClaudeDesktopApp.defaultLocalSessionsRoot }
+    public var openWebUIAppSupportRoot: URL { OpenWebUI.defaultAppSupportRoot }
+    public func isLocalPortOpen(_ port: Int) -> Bool { LocalPortProbe.isOpen(port: port) }
 }
 
 // MARK: - Real System Environment
@@ -164,6 +179,10 @@ public struct RealSystemEnvironment: SystemEnvironment {
 
     public func appBundleURL(forBundleId bundleId: String) -> URL? {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId)
+    }
+
+    public func canOpenURL(_ url: URL) -> Bool {
+        NSWorkspace.shared.urlForApplication(toOpen: url) != nil
     }
 
     public func openURL(_ url: URL) {
@@ -311,7 +330,7 @@ public enum TerminalController {
         case .claude: binary = "claude"
         case .gemini: binary = "gemini"
         case .codex: binary = "codex"
-        case .cursor: return nil
+        case .cursor, .openWebUI: return nil
         }
 
         var parts = [binary]
@@ -326,8 +345,8 @@ public enum TerminalController {
             parts.append("resume")
         case .claude, .gemini:
             parts.append("--resume")
-        case .cursor:
-            return nil  // Unreachable — earlier switch already returned nil for .cursor.
+        case .cursor, .openWebUI:
+            return nil  // Unreachable — earlier switch already returned nil for these.
         }
         parts.append(conversationId)
 

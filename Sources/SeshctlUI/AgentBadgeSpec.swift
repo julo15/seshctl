@@ -17,6 +17,12 @@ import SeshctlCore
 /// registration point for new agent badges — see plan
 /// `2026-04-29-1730-row-ui-gmail-redesign.md` (Unit 3).
 public struct AgentBadgeSpec: Equatable {
+    /// Whether rows show the agent badge at all. Off for now: the badges
+    /// looked cluttered once a second agent (Open WebUI) put them on every
+    /// row. The list views still compute `hasMultipleAgentTypes`, so turning
+    /// this back on is the whole change.
+    public static let isShown = false
+
     /// Glyph drawn inside the badge circle. `letter(_)` is the default
     /// typographic monogram; `claudeMark` and `codexMark` opt into the
     /// vector marks rendered by `ClaudeLogoShape` and `CodexLogoShape`.
@@ -66,6 +72,7 @@ extension AgentBadgeSpec {
         case .codex:  return AgentBadgeSpec(glyph: .codexMark, color: .white, glyphColor: codexColor)
         case .gemini: return AgentBadgeSpec(glyph: .letter("G"), color: .blue)
         case .cursor: return AgentBadgeSpec(glyph: .letter("C"), color: .purple)
+        case .openWebUI: return AgentBadgeSpec(glyph: .letter("O"), color: Color(white: 0.15))
         }
     }
 

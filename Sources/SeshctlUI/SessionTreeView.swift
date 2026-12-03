@@ -32,7 +32,7 @@ struct SessionTreeView: View {
         // Compute once per body pass — `hasMultipleAgentTypes` walks
         // `orderedRows`; lifting it out of the per-row ViewBuilder
         // avoids O(rows) walks per layout.
-        let showAgentBadge = viewModel.hasMultipleAgentTypes
+        let showAgentBadge = AgentBadgeSpec.isShown && viewModel.hasMultipleAgentTypes
 
         ScrollViewReader { proxy in
             ScrollView {
