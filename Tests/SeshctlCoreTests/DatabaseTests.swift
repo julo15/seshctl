@@ -25,6 +25,35 @@ struct DatabaseTests {
         #expect(!session.id.isEmpty)
     }
 
+    // Hooks run as separate processes, so two can write at once. The desktop
+    // app fires SessionStart and UserPromptSubmit in the same second; without
+    // a busy timeout, start failed with SQLITE_BUSY and the session lost its
+    // conversation id.
+    @Test("Start waits for another process's write instead of failing")
+    func startWaitsForConcurrentWriter() throws {
+        let path = NSTemporaryDirectory() + "seshctl-test-\(UUID().uuidString).db"
+        let db = try SeshctlDatabase(path: path)
+        let other = try DatabaseQueue(path: path)
+
+        let locked = DispatchSemaphore(value: 0)
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            try? other.write { _ in
+                locked.signal()
+                Thread.sleep(forTimeInterval: 0.3)
+            }
+            done.signal()
+        }
+        locked.wait()
+
+        let session = try db.startSession(
+            tool: .claude, directory: "/tmp", pid: 1234,
+            conversationId: "conv-abc"
+        )
+        #expect(session.conversationId == "conv-abc")
+        done.wait()
+    }
+
     @Test("Start with conversation ID")
     func startWithConversationId() throws {
         let db = try SeshctlDatabase.temporary()

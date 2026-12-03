@@ -14,6 +14,13 @@ public struct SeshctlDatabase: Sendable {
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
 
         var config = Configuration()
+        // Every hook is its own process, so writes collide: the desktop app
+        // fires SessionStart and UserPromptSubmit in the same second. GRDB's
+        // default fails a colliding write at once (SQLITE_BUSY); a hook that
+        // fails is silent, and a lost start left a row with no conversation
+        // id. Wait instead. Writes are short; the longest is a 500-row
+        // History insert.
+        config.busyMode = .timeout(3)
         config.prepareDatabase { db in
             // WAL mode for concurrent read/write safety
             try db.execute(sql: "PRAGMA journal_mode = WAL")
