@@ -295,4 +295,77 @@ struct OpenCodeIntegrationTests {
         vm.requestFork()
         #expect(vm.confirmFork() == nil)
     }
+
+    // MARK: - Repo and branch
+
+    /// A git cache whose lookups resolve inline, in order.
+    @MainActor
+    private static func inlineGitCache(ttl: TimeInterval = 60, _ results: [GitContext]) -> GitContextCache {
+        var remaining = results
+        return GitContextCache(ttl: ttl) { _, done in
+            done(remaining.isEmpty ? nil : remaining.removeFirst())
+        }
+    }
+
+    @Test("an OpenCode row joins a Claude row's repo group, so they share a color")
+    @MainActor
+    func sharesRepoGroupWithClaude() throws {
+        let fixture = try OpenCodeFixture()
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        try fixture.addSession(id: "ses_a", directory: "/Users/me/assistant", updated: now - 30_000)
+        let db = try SeshctlDatabase.temporary()
+        _ = try db.startSession(tool: .claude, directory: "/Users/me/assistant/.claude/worktrees/x",
+                                pid: Int(getpid()), conversationId: "claude-conv",
+                                gitRepoName: "assistant", gitBranch: "x")
+        let vm = SessionListViewModel(
+            database: db, enableGC: false,
+            openCodeReader: OpenCodeSessionReader(databaseURL: fixture.databaseURL),
+            gitContextCache: Self.inlineGitCache([GitContext(repoName: "assistant", branch: "main")]))
+        vm.refresh()
+
+        let openCode = try #require(vm.sessions.first { $0.tool == .openCode })
+        let claude = try #require(vm.sessions.first { $0.tool == .claude })
+        // The repo color is keyed on gitRepoName, so equal names mean one color.
+        #expect(openCode.gitRepoName == claude.gitRepoName)
+        #expect(openCode.gitBranch == "main")
+        let group = try #require(vm.treeGroups.first { $0.name == "assistant" })
+        #expect(group.isRepo)
+        #expect(Set(group.rows.map(\.id)) == [openCode.id, claude.id])
+    }
+
+    @Test("a branch switch shows up after the TTL even though OpenCode's database didn't change")
+    @MainActor
+    func branchRefreshesWithoutDatabaseChange() throws {
+        let fixture = try OpenCodeFixture()
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        try fixture.addSession(id: "ses_a", directory: "/Users/me/assistant", updated: now - 30_000)
+        let reader = OpenCodeSessionReader(databaseURL: fixture.databaseURL)
+        // A zero TTL makes every refresh look the folder up again.
+        let vm = SessionListViewModel(
+            database: try SeshctlDatabase.temporary(), enableGC: false, openCodeReader: reader,
+            gitContextCache: Self.inlineGitCache(ttl: 0, [
+                GitContext(repoName: "assistant", branch: "main"),
+                GitContext(repoName: "assistant", branch: "feature"),
+            ]))
+        vm.refresh()
+        #expect(vm.sessions.first?.gitBranch == "main")
+        vm.refresh()
+        #expect(vm.sessions.first?.gitBranch == "feature")
+        // The reader served its cached read the second time.
+        #expect(reader.readCount == 1)
+    }
+
+    @Test("an Open WebUI chat with a working directory gets its repo too")
+    @MainActor
+    func openWebUIWorkingDirectoryGetsRepo() throws {
+        let fixture = try OpenWebUIFixture()
+        try fixture.addChat(id: "chat-a", title: "Chat", updated: Int64(Date().timeIntervalSince1970) - 30,
+                            workingDirectory: "/Users/me/assistant")
+        let vm = SessionListViewModel(
+            database: try SeshctlDatabase.temporary(), enableGC: false,
+            openWebUIReader: OpenWebUIChatReader(databaseURL: fixture.databaseURL),
+            gitContextCache: Self.inlineGitCache([GitContext(repoName: "assistant", branch: "main")]))
+        vm.refresh()
+        #expect(vm.sessions.first?.gitRepoName == "assistant")
+    }
 }

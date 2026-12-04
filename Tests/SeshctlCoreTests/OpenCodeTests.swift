@@ -360,4 +360,61 @@ struct OpenCodeTests {
         #expect(try rows(db, tool: .openWebUI).isEmpty)
         #expect(try rows(db).map(\.conversationId) == ["ses_a"])
     }
+
+    // MARK: - Git context
+
+    @Test("the reader leaves repo and branch to the view model")
+    func readerLeavesGitContextEmpty() throws {
+        let fixture = try OpenCodeFixture()
+        try fixture.addSession(id: "ses_a", directory: NSTemporaryDirectory(), updated: Self.nowMs - Self.minute)
+        let session = try #require(read(fixture)?.first)
+        #expect(session.gitRepoName == nil)
+        #expect(session.gitBranch == nil)
+    }
+
+    @Test("sync stores the repo and branch, and updates the branch in place")
+    func syncStoresGitContext() throws {
+        let db = try SeshctlDatabase.temporary()
+        var session = polled("ses_a", updated: 9_990)
+        session.gitRepoName = "assistant"
+        session.gitBranch = "main"
+        try sync(db, [session], now: 10_000)
+        var row = try #require(try rows(db).first)
+        #expect(row.gitRepoName == "assistant")
+        #expect(row.gitBranch == "main")
+        session.gitBranch = "feature"
+        #expect(try sync(db, [session], now: 10_000) == 1)
+        row = try #require(try rows(db).first)
+        #expect(row.gitBranch == "feature")
+        #expect(try sync(db, [session], now: 10_000) == 0)
+    }
+
+    @Test("an existing row without a repo gets one on the next sync (upgrade path)")
+    func syncFillsRepoOnExistingRow() throws {
+        let db = try SeshctlDatabase.temporary()
+        try sync(db, [polled("ses_a", updated: 9_990)], now: 10_000)
+        let id = try #require(try rows(db).first?.id)
+        #expect(try rows(db).first?.gitRepoName == nil)
+        var session = polled("ses_a", updated: 9_990)
+        session.gitRepoName = "assistant"
+        session.gitBranch = "main"
+        #expect(try sync(db, [session], now: 10_000) == 1)
+        let row = try #require(try rows(db).first)
+        #expect(row.id == id)
+        #expect(row.gitRepoName == "assistant")
+        #expect(row.gitBranch == "main")
+    }
+
+    @Test("a sync without a repo keeps the row's last known repo and branch")
+    func syncKeepsLastKnownRepo() throws {
+        let db = try SeshctlDatabase.temporary()
+        var session = polled("ses_a", updated: 9_990)
+        session.gitRepoName = "assistant"
+        session.gitBranch = "main"
+        try sync(db, [session], now: 10_000)
+        #expect(try sync(db, [polled("ses_a", updated: 9_990)], now: 10_000) == 0)
+        let row = try #require(try rows(db).first)
+        #expect(row.gitRepoName == "assistant")
+        #expect(row.gitBranch == "main")
+    }
 }
