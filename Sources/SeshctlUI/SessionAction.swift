@@ -57,6 +57,20 @@ public enum SessionAction {
             }
             openOpenWebUIChat(chatId: result.sessionId, dismiss: dismiss, environment: environment, remoteBrowserCoordinator: remoteBrowserCoordinator)
 
+        case .activeSession(let session) where session.tool == .openCode,
+             .inactiveSession(let session) where session.tool == .openCode:
+            // One row per session, updated in place, like Open WebUI's.
+            markRead(session)
+            rememberFocused(session)
+            openOpenCodeSession(sessionId: session.conversationId, directory: session.directory, dismiss: dismiss, environment: environment)
+
+        case .recallResult(let result, let matchedSession) where result.agent == SessionTool.openCode.rawValue:
+            if let matchedSession {
+                markRead(matchedSession)
+                rememberFocused(matchedSession)
+            }
+            openOpenCodeSession(sessionId: result.sessionId, directory: result.project, dismiss: dismiss, environment: environment)
+
         case .activeSession(let session):
             focusActiveSession(session, markRead: markRead, rememberFocused: rememberFocused, dismiss: dismiss, environment: environment)
 
@@ -153,6 +167,51 @@ public enum SessionAction {
     /// Launch the desktop app if it isn't running, and bring it forward.
     private static func launchOpenWebUI(_ env: SystemEnvironment) {
         env.runShellCommand("/usr/bin/open", args: ["-b", OpenWebUI.bundleId])
+    }
+
+    /// Open an OpenCode session.
+    ///
+    /// When the OpenCode desktop app is installed, send
+    /// `opencode://session/<id>`: the app switches to the session, launching
+    /// itself if needed, and doesn't need the session's folder to exist.
+    ///
+    /// Otherwise run `opencode -s <id>` in a new tab of the frontmost
+    /// terminal, in the session's folder, and copy the command to the
+    /// clipboard if that can't be done. The row's host app is always the
+    /// desktop app (polled rows have no process to walk up from), so the
+    /// terminal comes from `detectFrontmostTerminal`, not
+    /// `resolveAppBundleId`.
+    ///
+    /// The id comes from OpenCode's database. One that fails
+    /// `OpenCode.isValidSessionId` reaches neither a URL nor a shell command:
+    /// the app is raised if it's installed, and nothing else happens.
+    private static func openOpenCodeSession(
+        sessionId: String?,
+        directory: String,
+        dismiss: () -> Void,
+        environment: SystemEnvironment?
+    ) {
+        let env = environment ?? TerminalController.environment
+        let appInstalled = env.appBundleURL(forBundleId: OpenCode.bundleId) != nil
+        dismiss()
+        guard let sessionId, let command = OpenCode.resumeCommand(sessionId: sessionId) else {
+            if appInstalled { env.runShellCommand("/usr/bin/open", args: ["-b", OpenCode.bundleId]) }
+            return
+        }
+        if appInstalled, let url = OpenCode.sessionDeepLink(sessionId: sessionId) {
+            env.openURL(url)
+            return
+        }
+        // A session without a folder carries the app's name instead. That
+        // isn't a place to `cd` into, in a terminal or in a pasted command.
+        guard directory.hasPrefix("/") else {
+            copyToClipboard(command)
+            return
+        }
+        let bundleId = TerminalController.detectFrontmostTerminal(environment: environment)
+        if !TerminalController.resume(command: command, directory: directory, bundleId: bundleId, environment: environment) {
+            copyToClipboard(compoundShellCommand(command, directory: directory))
+        }
     }
 
     private static func focusActiveSession(

@@ -32,7 +32,7 @@ public enum TranscriptModelScanner {
         switch tool {
         case .claude: return claudeStep
         case .codex: return codexStep
-        case .gemini, .cursor, .openWebUI: return nil
+        case .gemini, .cursor, .openWebUI, .openCode: return nil
         }
     }
 

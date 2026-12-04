@@ -20,8 +20,21 @@ public enum SessionTool: String, Codable, DatabaseValueConvertible, Sendable, Ca
     case codex
     case cursor
     /// Open WebUI chats. No hooks: rows come from polling the desktop app's
-    /// database (`SeshctlDatabase.syncOpenWebUIChats`).
+    /// database (`SeshctlDatabase.syncPolledSessions`).
     case openWebUI = "openwebui"
+    /// OpenCode sessions (desktop app and TUI). No hooks either: rows come
+    /// from polling OpenCode's database (`OpenCodeSessionReader`).
+    case openCode = "opencode"
+
+    /// True for tools whose conversations live in the tool's own database
+    /// rather than a transcript file, so the detail view has no file to open
+    /// and rebuilds the conversation from the History index instead.
+    public var keepsConversationInDatabase: Bool {
+        switch self {
+        case .openWebUI, .openCode: return true
+        case .claude, .gemini, .codex, .cursor: return false
+        }
+    }
 }
 
 public struct Session: Codable, Sendable, FetchableRecord, PersistableRecord, Identifiable, Equatable {

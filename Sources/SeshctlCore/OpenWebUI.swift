@@ -171,19 +171,13 @@ public struct OpenWebUIChat: Sendable, Equatable {
         self.isGenerating = isGenerating
     }
 
-    /// A reply that hasn't finished after this long is treated as abandoned
-    /// (the app quit mid-stream and left `done = 0` behind).
-    public static let generatingTimeout: TimeInterval = 10 * 60
-
-    /// How long a chat counts as active (idle) after its last activity.
-    public static let activeWindow: TimeInterval = 60 * 60
+    public static let generatingTimeout = PolledSession.generatingTimeout
+    public static let activeWindow = PolledSession.activeWindow
 
     /// Working while a reply streams, idle for `activeWindow` after the last
     /// activity, completed after that.
     public func sessionStatus(now: Date) -> SessionStatus {
-        let age = now.timeIntervalSince(updatedAt)
-        if isGenerating && age < Self.generatingTimeout { return .working }
-        return age < Self.activeWindow ? .idle : .completed
+        PolledSession.sessionStatus(isGenerating: isGenerating, updatedAt: updatedAt, now: now)
     }
 
     /// The headline: the chat's title, unless it's still the placeholder.
@@ -196,6 +190,14 @@ public struct OpenWebUIChat: Sendable, Equatable {
         if let workingDirectory, !workingDirectory.isEmpty { return workingDirectory }
         return OpenWebUI.appName
     }
+
+    /// The tool-neutral form `syncPolledSessions` writes.
+    public var polledSession: PolledSession {
+        PolledSession(
+            id: id, title: displayTitle, model: model, directory: sessionDirectory,
+            createdAt: createdAt, updatedAt: updatedAt, lastReadAt: lastReadAt,
+            lastAsk: lastAsk, lastReply: lastReply, isGenerating: isGenerating)
+    }
 }
 
 /// Reads recent chats out of the Open WebUI desktop app's database.
@@ -204,7 +206,7 @@ public struct OpenWebUIChat: Sendable, Equatable {
 /// `webui.db` or its WAL has changed since the last read, and returns the
 /// cached chats otherwise. Not thread-safe: owned by `SessionListViewModel`,
 /// which runs on the main actor.
-public final class OpenWebUIChatReader {
+public final class OpenWebUIChatReader: PolledSessionSource {
     public let databaseURL: URL
     /// Only chats updated within this window are listed.
     public let window: TimeInterval
@@ -245,6 +247,14 @@ public final class OpenWebUIChatReader {
         } catch {
             return nil
         }
+    }
+
+    public var tool: SessionTool { .openWebUI }
+    public var hostAppBundleId: String { OpenWebUI.bundleId }
+    public var hostAppName: String { OpenWebUI.appName }
+
+    public func sessions(now: Date) -> [PolledSession]? {
+        chats(now: now)?.map(\.polledSession)
     }
 
     /// One query: recent non-archived chats joined to the current leaf

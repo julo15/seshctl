@@ -5,28 +5,33 @@ extension SeshctlDatabase {
     /// Row previews keep the first 500 characters, like the hook-fed rows.
     private static func clipPreview(_ text: String) -> String { String(text.prefix(500)) }
 
-    /// Mirror Open WebUI chats into `sessions`, one row per chat.
+    /// Mirror a polled tool's sessions into `sessions`, one row per session.
     ///
-    /// Open WebUI has no hooks, so this is how its chats become panel rows.
-    /// Each chat owns exactly one row, matched on `conversation_id` (the chat
-    /// id) and `tool`, whatever the row's status, and updated in place, never
-    /// ended and re-inserted. `pid` stays nil, so the stale reaper leaves the
-    /// rows alone; status comes from `OpenWebUIChat.sessionStatus(now:)`.
+    /// Polled tools (Open WebUI, OpenCode) have no hooks, so this is how
+    /// their sessions become panel rows. Each one owns exactly one row,
+    /// matched on `conversation_id` (the tool's session id) and `tool`,
+    /// whatever the row's status, and updated in place, never ended and
+    /// re-inserted. `pid` stays nil, so the stale reaper leaves the rows
+    /// alone; status comes from `PolledSession.sessionStatus(now:)`. Only
+    /// rows of `tool` are read or written.
     ///
     /// - A row the user ended (`x` sets `stale`; `canceled` too) stays ended
-    ///   until the chat has activity newer than the row.
-    /// - `last_read_at` only moves forward. A new row starts read, and Open
-    ///   WebUI's own `last_read_at` counts, so a chat read in Open WebUI isn't
+    ///   until the session has activity newer than the row.
+    /// - `last_read_at` only moves forward. A new row starts read, and the
+    ///   tool's own read time counts, so a chat read in Open WebUI isn't
     ///   unread here.
-    /// - Rows whose chat is no longer in `chats` (deleted, archived, or out
-    ///   of the reader's window) are deleted. History search still finds them.
+    /// - Rows whose session is no longer in `polled` (deleted, archived, or
+    ///   out of the reader's window) are deleted. History search still finds
+    ///   them.
     ///
     /// Writes only rows that changed, so calling it on every refresh is cheap.
     /// Returns the number of rows inserted, updated or deleted.
     @discardableResult
-    public func syncOpenWebUIChats(_ chats: [OpenWebUIChat], now: Date = Date()) throws -> Int {
+    public func syncPolledSessions(
+        _ polled: [PolledSession], tool: SessionTool,
+        hostAppBundleId: String, hostAppName: String, now: Date = Date()
+    ) throws -> Int {
         try dbPool.write { db in
-            let tool = SessionTool.openWebUI
             let existing = try Session
                 .filter(Column("tool") == tool.rawValue)
                 .fetchAll(db)
@@ -42,7 +47,7 @@ extension SeshctlDatabase {
 
             var changes = 0
             var seen = Set<String>()
-            for chat in chats where seen.insert(chat.id).inserted {
+            for chat in polled where seen.insert(chat.id).inserted {
                 let status = chat.sessionStatus(now: now)
                 if let current = byChatId[chat.id] {
                     var session = current
@@ -51,7 +56,7 @@ extension SeshctlDatabase {
                         session.status = status
                         session.updatedAt = chat.updatedAt
                     }
-                    session.directory = chat.sessionDirectory
+                    session.directory = chat.directory
                     session.lastAsk = chat.lastAsk.map(Self.clipPreview)
                     session.lastReply = chat.lastReply.map(Self.clipPreview)
                     session.startedAt = chat.createdAt
@@ -67,15 +72,15 @@ extension SeshctlDatabase {
                         id: UUID().uuidString,
                         conversationId: chat.id,
                         tool: tool,
-                        directory: chat.sessionDirectory,
+                        directory: chat.directory,
                         launchDirectory: nil,
                         hostWorkspaceFolder: nil,
                         lastAsk: chat.lastAsk.map(Self.clipPreview),
                         lastReply: chat.lastReply.map(Self.clipPreview),
                         status: status,
                         pid: nil,
-                        hostAppBundleId: OpenWebUI.bundleId,
-                        hostAppName: OpenWebUI.appName,
+                        hostAppBundleId: hostAppBundleId,
+                        hostAppName: hostAppName,
                         windowId: nil,
                         transcriptPath: nil,
                         gitRepoName: nil,
@@ -101,5 +106,13 @@ extension SeshctlDatabase {
             }
             return changes
         }
+    }
+
+    /// `syncPolledSessions` for Open WebUI's chats.
+    @discardableResult
+    public func syncOpenWebUIChats(_ chats: [OpenWebUIChat], now: Date = Date()) throws -> Int {
+        try syncPolledSessions(
+            chats.map(\.polledSession), tool: .openWebUI,
+            hostAppBundleId: OpenWebUI.bundleId, hostAppName: OpenWebUI.appName, now: now)
     }
 }

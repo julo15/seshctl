@@ -215,7 +215,7 @@ public enum TranscriptParser {
             return try parse(data: data)
         case .codex:
             return try parseCodex(data: data)
-        case .gemini, .cursor, .openWebUI:
+        case .gemini, .cursor, .openWebUI, .openCode:
             return []
         }
     }
