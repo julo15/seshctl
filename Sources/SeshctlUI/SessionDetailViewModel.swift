@@ -124,25 +124,41 @@ public final class SessionDetailViewModel: ObservableObject {
     /// matched message. Falls back to showing just that message when the
     /// index has nothing for the session.
     private func loadFromHistory(_ result: RecallResult) {
+        loadFromHistory(agent: result.agent, sessionId: result.sessionId, matched: result)
+    }
+
+    /// Shared by History results (`matched` set: scroll to it, show it when
+    /// the index is empty) and live rows of tools that keep their
+    /// conversations in a database (`matched` nil: nothing to scroll to or
+    /// fall back on).
+    private func loadFromHistory(agent: String, sessionId: String, matched: RecallResult?) {
         isLoading = true
         let provider = historyProvider
         Task {
             let turns: [ConversationTurn]
             do {
-                turns = try await provider(result.agent, result.sessionId)
+                turns = try await provider(agent, sessionId)
             } catch {
-                detailLogger.error("Loading search history for \(result.sessionId, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
-                self.error = "Couldn't load search history (\(error.localizedDescription)). The matched message:"
-                self.indexedMessage = result.text
+                detailLogger.error("Loading search history for \(sessionId, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                if let matched {
+                    self.error = "Couldn't load search history (\(error.localizedDescription)). The matched message:"
+                    self.indexedMessage = matched.text
+                } else {
+                    self.error = "Couldn't load search history (\(error.localizedDescription))."
+                }
                 self.isLoading = false
                 return
             }
             if turns.isEmpty {
-                self.error = Self.historyFallbackMessage(agent: result.agent)
-                self.indexedMessage = result.text
+                if let matched {
+                    self.error = Self.historyFallbackMessage(agent: agent)
+                    self.indexedMessage = matched.text
+                } else {
+                    self.error = "No transcript available"
+                }
             } else {
                 self.isRebuiltFromHistory = true
-                self.initialScrollTurnId = Self.matchedTurnId(in: turns, for: result)
+                self.initialScrollTurnId = matched.flatMap { Self.matchedTurnId(in: turns, for: $0) }
                 self.turns = turns
             }
             self.isLoading = false
@@ -170,7 +186,12 @@ public final class SessionDetailViewModel: ObservableObject {
     /// just ones the detail view can't locate.
     public var rebuiltFromHistoryMessage: String {
         let tail = "Rebuilt from search history: messages only, no tool calls."
-        guard recallResult?.agent == SessionTool.claude.rawValue else {
+        let agent = recallResult?.agent ?? session?.tool.rawValue
+        // Open WebUI and OpenCode never had a file to lose.
+        if let agent, SessionTool(rawValue: agent)?.keepsConversationInDatabase == true {
+            return tail
+        }
+        guard agent == SessionTool.claude.rawValue else {
             return "Transcript file not found. \(tail)"
         }
         return "Transcript deleted, so it can't be resumed. \(Self.claudeRetentionNote) \(tail)"
@@ -191,7 +212,12 @@ public final class SessionDetailViewModel: ObservableObject {
 
         if let session {
             guard let sessionURL = TranscriptParser.resolveExistingTranscript(for: session) else {
-                error = "No transcript available"
+                if session.tool.keepsConversationInDatabase,
+                   let conversationId = session.conversationId, !conversationId.isEmpty {
+                    loadFromHistory(agent: session.tool.rawValue, sessionId: conversationId, matched: nil)
+                } else {
+                    error = "No transcript available"
+                }
                 return
             }
             url = sessionURL

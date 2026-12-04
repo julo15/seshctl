@@ -160,6 +160,81 @@ struct SessionDetailViewModelTests {
         #expect(SessionDetailViewModel.matchedTurnId(in: turns, for: result) == nil)
     }
 
+    @Test("A live OpenCode or Open WebUI row is rebuilt from history", arguments: [SessionTool.openCode, .openWebUI])
+    func databaseToolLiveRowRebuiltFromHistory(tool: SessionTool) async {
+        let session = makeSession(tool: tool, conversationId: "ses_abc123")
+        let ask = ConversationTurn.userMessage(text: "an ask", timestamp: Date(timeIntervalSince1970: 1))
+        let reply = ConversationTurn.assistantMessage(text: "a reply", toolCalls: [], timestamp: Date(timeIntervalSince1970: 2))
+        let vm = SessionDetailViewModel(session: session)
+        vm.historyProvider = { agent, sessionID in
+            #expect(agent == tool.rawValue)
+            #expect(sessionID == "ses_abc123")
+            return [ask, reply]
+        }
+        vm.load()
+        #expect(vm.isLoading)
+        await waitUntil { !vm.isLoading }
+        #expect(vm.error == nil)
+        #expect(vm.isRebuiltFromHistory)
+        #expect(vm.turns == [ask, reply])
+        #expect(vm.initialScrollTurnId == nil)
+        #expect(vm.rebuiltFromHistoryMessage == "Rebuilt from search history: messages only, no tool calls.")
+    }
+
+    @Test("A live OpenCode row with nothing in history says no transcript")
+    func databaseToolLiveRowEmptyHistory() async {
+        let vm = SessionDetailViewModel(session: makeSession(tool: .openCode, conversationId: "ses_abc123"))
+        vm.historyProvider = { _, _ in [] }
+        vm.load()
+        await waitUntil { !vm.isLoading }
+        #expect(vm.error == "No transcript available")
+        #expect(vm.indexedMessage == nil)
+        #expect(!vm.isRebuiltFromHistory)
+    }
+
+    @Test("A live OpenCode row whose history load fails shows the error")
+    func databaseToolLiveRowHistoryFails() async {
+        struct Boom: Error {}
+        let vm = SessionDetailViewModel(session: makeSession(tool: .openCode, conversationId: "ses_abc123"))
+        vm.historyProvider = { _, _ in throw Boom() }
+        vm.load()
+        await waitUntil { !vm.isLoading }
+        #expect(vm.error?.hasPrefix("Couldn't load search history") == true)
+        #expect(vm.indexedMessage == nil)
+    }
+
+    @Test("A live OpenCode row without a conversation id doesn't query history")
+    func databaseToolLiveRowNoConversationId() {
+        let vm = SessionDetailViewModel(session: makeSession(tool: .openCode, conversationId: nil))
+        vm.historyProvider = { _, _ in
+            Issue.record("history should not be queried")
+            return []
+        }
+        vm.load()
+        #expect(vm.error == "No transcript available")
+        #expect(!vm.isLoading)
+    }
+
+    @Test("A Claude live row with a missing transcript still errors without querying history")
+    func claudeLiveRowDoesNotUseHistory() {
+        let vm = SessionDetailViewModel(session: makeSession(tool: .claude, conversationId: "nonexistent-\(UUID().uuidString)"))
+        vm.historyProvider = { _, _ in
+            Issue.record("history should not be queried")
+            return []
+        }
+        vm.load()
+        #expect(vm.error == "No transcript available")
+        #expect(!vm.isLoading)
+    }
+
+    @Test("Only database-backed tools keep conversations in a database")
+    func keepsConversationInDatabase() {
+        let expected: Set<SessionTool> = [.openWebUI, .openCode]
+        for tool in SessionTool.allCases {
+            #expect(tool.keepsConversationInDatabase == expected.contains(tool))
+        }
+    }
+
     private func waitUntil(timeout: TimeInterval = 15, _ condition: () -> Bool) async {
         let start = Date()
         while !condition() && Date().timeIntervalSince(start) < timeout {
