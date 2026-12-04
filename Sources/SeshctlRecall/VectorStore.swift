@@ -288,7 +288,10 @@ public actor VectorStore {
                     ORDER BY timestamp DESC, id DESC
                     LIMIT 1
                 """,
-                arguments: [Int64(textLimit ?? Int(Int64.max)), agent, sessionID]
+                // No limit is Int32.max, not Int64.max: SQLite 3.43 (macOS 15)
+                // overflows adding the start to an Int64.max length and
+                // returns an empty string.
+                arguments: [Int64(textLimit ?? Int(Int32.max)), agent, sessionID]
             ).map(Self.entry(from:))
         }
     }
