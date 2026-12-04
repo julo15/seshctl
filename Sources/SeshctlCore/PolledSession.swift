@@ -23,11 +23,16 @@ public struct PolledSession: Sendable, Equatable {
     public var lastReply: String?
     /// A reply is being generated.
     public var isGenerating: Bool
+    /// The folder's git repo and branch, for readers that look them up
+    /// (`GitContextCache`). They give the row its repo color and tree group.
+    public var gitRepoName: String?
+    public var gitBranch: String?
 
     public init(
         id: String, title: String? = nil, model: String? = nil, directory: String,
         createdAt: Date, updatedAt: Date, lastReadAt: Date? = nil,
-        lastAsk: String? = nil, lastReply: String? = nil, isGenerating: Bool = false
+        lastAsk: String? = nil, lastReply: String? = nil, isGenerating: Bool = false,
+        gitRepoName: String? = nil, gitBranch: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -39,6 +44,8 @@ public struct PolledSession: Sendable, Equatable {
         self.lastAsk = lastAsk
         self.lastReply = lastReply
         self.isGenerating = isGenerating
+        self.gitRepoName = gitRepoName
+        self.gitBranch = gitBranch
     }
 
     /// A reply that hasn't finished after this long is treated as abandoned

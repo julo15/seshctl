@@ -175,17 +175,24 @@ public final class OpenCodeSessionReader: PolledSessionSource {
     private var lastLoggedError: String?
     /// How many times the database was opened. Tests use it to check the cache.
     private(set) var readCount = 0
+    /// Looks up each session folder's repo and branch. Nil skips the lookup
+    /// (tests that don't exercise it), so no `git` runs.
+    private let gitContextCache: GitContextCache?
 
     private static let log = Logger(subsystem: "app.seshctl", category: "opencode")
 
-    public init(databaseURL: URL, window: TimeInterval = 14 * 24 * 3600, limit: Int = 20) {
+    public init(
+        databaseURL: URL, window: TimeInterval = 14 * 24 * 3600, limit: Int = 20,
+        gitContextCache: GitContextCache? = nil
+    ) {
         self.databaseURL = databaseURL
         self.window = window
         self.limit = limit
+        self.gitContextCache = gitContextCache
     }
 
     public convenience init(dataRoot: URL = OpenCode.dataRoot()) {
-        self.init(databaseURL: OpenCode.databaseURL(dataRoot: dataRoot))
+        self.init(databaseURL: OpenCode.databaseURL(dataRoot: dataRoot), gitContextCache: GitContextCache())
     }
 
     public var tool: SessionTool { .openCode }
@@ -208,7 +215,9 @@ public final class OpenCodeSessionReader: PolledSessionSource {
         if signature == lastSignature, let cached { return cached }
         do {
             readCount += 1
-            let sessions = try read(since: now.addingTimeInterval(-window))
+            let sessions = try read(since: now.addingTimeInterval(-window)).map { session in
+                withGitContext(session, now: now)
+            }
             lastSignature = signature
             cached = sessions
             lastLoggedError = nil
@@ -222,6 +231,16 @@ public final class OpenCodeSessionReader: PolledSessionSource {
             }
             return nil
         }
+    }
+
+    /// Fill in the folder's repo and branch, so the row shares its repo
+    /// color and tree group with other tools' rows for the same repo.
+    private func withGitContext(_ session: PolledSession, now: Date) -> PolledSession {
+        guard let context = gitContextCache?.context(for: session.directory, now: now) else { return session }
+        var session = session
+        session.gitRepoName = context.repoName
+        session.gitBranch = context.branch
+        return session
     }
 
     /// One query: recent top-level, non-archived sessions, each joined to its

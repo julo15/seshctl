@@ -60,6 +60,8 @@ extension SeshctlDatabase {
                     session.lastAsk = chat.lastAsk.map(Self.clipPreview)
                     session.lastReply = chat.lastReply.map(Self.clipPreview)
                     session.startedAt = chat.createdAt
+                    session.gitRepoName = chat.gitRepoName
+                    session.gitBranch = chat.gitBranch
                     if let read = chat.lastReadAt, read > (session.lastReadAt ?? .distantPast) {
                         session.lastReadAt = read
                     }
@@ -83,8 +85,8 @@ extension SeshctlDatabase {
                         hostAppName: hostAppName,
                         windowId: nil,
                         transcriptPath: nil,
-                        gitRepoName: nil,
-                        gitBranch: nil,
+                        gitRepoName: chat.gitRepoName,
+                        gitBranch: chat.gitBranch,
                         launchArgs: nil,
                         startedAt: chat.createdAt,
                         updatedAt: chat.updatedAt,
