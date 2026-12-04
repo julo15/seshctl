@@ -212,6 +212,19 @@ struct OpenCodeTests {
         #expect(session.sessionStatus(now: Self.now) == .working)
     }
 
+    @Test("a session row written without new messages isn't activity")
+    func sessionRowWriteIsNotActivity() throws {
+        let fixture = try OpenCodeFixture()
+        // Last turn ended 5 hours ago; OpenCode touched the session row a
+        // minute ago without adding anything (seen on the desktop app).
+        try fixture.addSession(id: "ses_quiet", created: Self.nowMs - 302 * Self.minute, updated: Self.nowMs - Self.minute,
+                               busy: Self.nowMs - 301 * Self.minute, idle: Self.nowMs - 300 * Self.minute,
+                               messages: OpenCodeFixture.exchange(ask: "q", reply: "r", at: Self.nowMs - 300 * Self.minute))
+        let session = try #require(read(fixture)?.first)
+        #expect(session.updatedAt == OpenCode.date(fromMillis: Self.nowMs - 300 * Self.minute))
+        #expect(session.sessionStatus(now: Self.now) == .completed)
+    }
+
     @Test("missing database: nil")
     func missingDatabase() {
         let reader = OpenCodeSessionReader(databaseURL: URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)/opencode.db"))

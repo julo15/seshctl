@@ -286,7 +286,7 @@ struct OpenCodeIntegrationTests {
         #expect(try db.listSessions(limit: 10).first?.status == .stale)
 
         // The session is used again: the row comes back.
-        try fixture.rename(sessionId: "ses_a", title: "Back", at: now + 60_000)
+        try fixture.addMessage(.user("back again", at: now + 60_000), sessionId: "ses_a")
         let reader = OpenCodeSessionReader(databaseURL: fixture.databaseURL)
         SessionListViewModel(database: db, enableGC: false, openCodeReader: reader).refresh()
         #expect(try db.listSessions(limit: 10).first?.status == .idle)
