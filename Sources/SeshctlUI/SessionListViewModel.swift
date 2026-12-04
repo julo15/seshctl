@@ -264,18 +264,20 @@ public final class SessionListViewModel: ObservableObject {
         }
     }
 
-    /// Reads Open WebUI chats for `refresh()` to mirror into `sessions`.
-    /// Nil (the default, and in tests) skips Open WebUI entirely; the app
-    /// passes a reader for the desktop app's database.
-    private let openWebUIReader: OpenWebUIChatReader?
+    /// Readers for the polled tools (Open WebUI, OpenCode), whose sessions
+    /// `refresh()` mirrors into `sessions`. Empty by default, and in tests,
+    /// so nothing reads a real database; the app passes a reader per tool.
+    private let polledSources: [any PolledSessionSource]
 
-    /// The chats from the reader's last successful read, by chat id. Rows
-    /// take their title and model from here (Open WebUI has no transcript).
-    private var openWebUIChatsById: [String: OpenWebUIChat] = [:]
+    /// Each polled tool's sessions from its reader's last successful read,
+    /// by the tool's session id. Rows take their title and model from here
+    /// (polled tools have no transcript).
+    private var polledById: [SessionTool: [String: PolledSession]] = [:]
 
-    public init(database: SeshctlDatabase, refreshInterval: TimeInterval = 2.0, enableGC: Bool = true, focusMemoryWindow: TimeInterval = 30, defaults: UserDefaults = .standard, projectsRoot: URL = TranscriptParser.defaultProjectsRoot, openWebUIReader: OpenWebUIChatReader? = nil) {
+    public init(database: SeshctlDatabase, refreshInterval: TimeInterval = 2.0, enableGC: Bool = true, focusMemoryWindow: TimeInterval = 30, defaults: UserDefaults = .standard, projectsRoot: URL = TranscriptParser.defaultProjectsRoot, openWebUIReader: OpenWebUIChatReader? = nil, openCodeReader: OpenCodeSessionReader? = nil) {
         self.database = database
-        self.openWebUIReader = openWebUIReader
+        let sources: [(any PolledSessionSource)?] = [openWebUIReader, openCodeReader]
+        self.polledSources = sources.compactMap { $0 }
         self.projectsRoot = projectsRoot
         self.titleSuggestionGenerator = { session in
             Self.suggestTitle(for: session, projectsRoot: projectsRoot)
@@ -355,24 +357,32 @@ public final class SessionListViewModel: ObservableObject {
         return true
     }
 
-    /// Mirror Open WebUI's chats into `sessions` before they're listed. A
-    /// failed read (no app, database busy) leaves the rows as they were.
-    private func syncOpenWebUI() {
-        guard let reader = openWebUIReader, let chats = reader.chats() else { return }
-        openWebUIChatsById = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        do {
-            try database.syncOpenWebUIChats(chats)
-        } catch {
-            Self.openWebUILog.error("Open WebUI sync failed: \(String(describing: error), privacy: .public)")
+    /// Mirror each polled tool's sessions into `sessions` before they're
+    /// listed. A failed read (no app, database busy) leaves that tool's rows
+    /// as they were.
+    private func syncPolledTools() {
+        let now = Date()
+        for source in polledSources {
+            guard let polled = source.sessions(now: now) else { continue }
+            polledById[source.tool] = Dictionary(polled.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            do {
+                try database.syncPolledSessions(
+                    polled, tool: source.tool,
+                    hostAppBundleId: source.hostAppBundleId, hostAppName: source.hostAppName, now: now)
+            } catch {
+                Self.polledLog.error("\(source.tool.rawValue, privacy: .public) sync failed: \(String(describing: error), privacy: .public)")
+            }
         }
     }
 
-    private func openWebUIChat(for session: Session) -> OpenWebUIChat? {
-        guard session.tool == .openWebUI, let chatId = session.conversationId else { return nil }
-        return openWebUIChatsById[chatId]
+    /// The reader's view of a polled row's session, or nil for other tools
+    /// and for rows the last read didn't return.
+    private func polledSession(for session: Session) -> PolledSession? {
+        guard let id = session.conversationId else { return nil }
+        return polledById[session.tool]?[id]
     }
 
-    private static let openWebUILog = Logger(subsystem: "app.seshctl", category: "open-webui")
+    private static let polledLog = Logger(subsystem: "app.seshctl", category: "polled-sessions")
 
     public func refresh() {
         do {
@@ -394,7 +404,7 @@ public final class SessionListViewModel: ObservableObject {
                 try database.gc(olderThan: 30 * 24 * 3600)
                 lastGC = Date()
             }
-            syncOpenWebUI()
+            syncPolledTools()
             sessions = try database.listSessions(limit: 50)
             if isRecentsMode {
                 // Assign only on change: a fresh array every 2s would
@@ -496,7 +506,7 @@ public final class SessionListViewModel: ObservableObject {
                             titlePaths[session.id] = path
                             titleSessions.append(session)
                         }
-                    case .codex, .openWebUI:
+                    case .codex, .openWebUI, .openCode:
                         titleSessions.append(session)
                     case .gemini, .cursor:
                         break
@@ -516,8 +526,8 @@ public final class SessionListViewModel: ObservableObject {
                     title = cachedTitle(for: session, transcriptPath: path, budget: &titleBudget)
                 case .codex:
                     title = codexThreadName(for: session, scanned: &codexIndexes)
-                case .openWebUI:
-                    title = openWebUIChat(for: session)?.displayTitle
+                case .openWebUI, .openCode:
+                    title = polledSession(for: session)?.title
                 case .gemini, .cursor:
                     title = nil
                 }
@@ -556,9 +566,12 @@ public final class SessionListViewModel: ObservableObject {
                       let raw = cachedModel(for: session, transcriptPath: path) else { continue }
                 models[session.id] = TranscriptModelScanner.displayName(for: raw)
             }
-            // Open WebUI rows: the model the reader saw on the current reply.
-            for session in sessions + (isRecentsMode ? recentSessions : []) where session.tool == .openWebUI {
-                if let model = openWebUIChat(for: session)?.model { models[session.id] = model }
+            // Polled rows: the model their reader saw, shown as stored. These
+            // are mostly local or third-party models, whose ids
+            // `TranscriptModelScanner.displayName` would mangle (`gpt-oss:20b`
+            // came out as `GPT-oss:20b`).
+            for session in sessions + (isRecentsMode ? recentSessions : []) {
+                if let model = polledSession(for: session)?.model { models[session.id] = model }
             }
             if models != modelsById { modelsById = models }
             pruneTranscriptModelCache(keepingPaths: Array(modelPaths.values))

@@ -612,6 +612,11 @@ final actor RecallStack {
         case .openWebUI:
             // Opened in the web UI (`SessionAction`), not a CLI.
             return ""
+        case .openCode:
+            // Matches `TerminalController.buildResumeCommand`. The id comes
+            // from OpenCode's database, so it's checked before it's put in a
+            // shell command.
+            return OpenCode.resumeCommand(sessionId: entry.sessionID) ?? ""
         }
     }
 

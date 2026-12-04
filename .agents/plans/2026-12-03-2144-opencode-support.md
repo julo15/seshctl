@@ -120,48 +120,49 @@ Nothing new is persisted beyond the existing `sessions` rows and recall store. R
 ## Implementation Steps
 
 ### Step 1: Extract the shared polled-session sync (refactor, no behavior change)
-- [ ] Create `Sources/SeshctlCore/PolledSession.swift`: `PolledSession` struct + `sessionStatus(now:)` + `sessionDirectory(fallbackName:)` + `generatingTimeout`/`activeWindow`; `PolledSessionSource` protocol (`tool`, `hostAppBundleId`, `hostAppName`, `sessions(now:) -> [PolledSession]?`).
-- [ ] Generalize `syncOpenWebUIChats` → `syncPolledSessions(_:tool:hostAppBundleId:hostAppName:now:)`; keep `syncOpenWebUIChats` as a wrapper.
-- [ ] Make `OpenWebUIChat` map to `PolledSession` and `OpenWebUIChatReader` conform to `PolledSessionSource`.
-- [ ] Run the full test suite: every Open WebUI test must pass unchanged.
+- [x] Create `Sources/SeshctlCore/PolledSession.swift`: `PolledSession` struct + `sessionStatus(now:)` + `sessionDirectory(fallbackName:)` + `generatingTimeout`/`activeWindow`; `PolledSessionSource` protocol (`tool`, `hostAppBundleId`, `hostAppName`, `sessions(now:) -> [PolledSession]?`).
+- [x] Generalize `syncOpenWebUIChats` → `syncPolledSessions(_:tool:hostAppBundleId:hostAppName:now:)`; keep `syncOpenWebUIChats` as a wrapper.
+- [x] Make `OpenWebUIChat` map to `PolledSession` and `OpenWebUIChatReader` conform to `PolledSessionSource`.
+- [x] Run the full test suite: every Open WebUI test must pass unchanged.
 
 ### Step 2: Add `SessionTool.openCode` and fix exhaustive switches
-- [ ] `Session.swift`: `case openCode = "opencode"`.
-- [ ] Handle the new case in `TranscriptParser`, `TranscriptModelScanner` (nil), `Session+Display` ("OpenCode"), `AgentBadgeSpec`, `SessionListViewModel` switches, `RecallService.resumeCommand` (`opencode -s <id>`), `TerminalController.buildResumeCommand` (`opencode -s <id>`, launchArgs ignored), `SeshctlCLI` help.
+- [x] `Session.swift`: `case openCode = "opencode"`.
+- [x] Handle the new case in `TranscriptParser`, `TranscriptModelScanner` (nil), `Session+Display` ("OpenCode"), `AgentBadgeSpec`, `SessionListViewModel` switches, `RecallService.resumeCommand` (`opencode -s <id>`), `TerminalController.buildResumeCommand` (`opencode -s <id>`, launchArgs ignored), `SeshctlCLI` help.
 
 ### Step 3: OpenCode registry + reader
-- [ ] `Sources/SeshctlCore/OpenCode.swift`: registry (bundle ID, scheme, data root, DB URL, `isValidSessionId` `^ses[A-Za-z0-9._-]{1,253}$`, `sessionDeepLink`, `openReadOnly`, ms→Date, JSON text helpers).
-- [ ] `OpenCodeSessionReader: PolledSessionSource` with mtime-signature cache; query described in Architecture step 2; maps to `PolledSession` (title nil when blank; directory falls back to "OpenCode").
-- [ ] Log reads under `subsystem app.seshctl`, category `opencode`.
+- [x] `Sources/SeshctlCore/OpenCode.swift`: registry (bundle ID, scheme, data root, DB URL, `isValidSessionId` `^ses[A-Za-z0-9._-]{1,253}$`, `sessionDeepLink`, `openReadOnly`, ms→Date, JSON text helpers).
+- [x] `OpenCodeSessionReader: PolledSessionSource` with mtime-signature cache; query described in Architecture step 2; maps to `PolledSession` (title nil when blank; directory falls back to "OpenCode").
+- [x] Log reads under `subsystem app.seshctl`, category `opencode`.
 
 ### Step 4: Wire into the view model and app
-- [ ] `SessionListViewModel`: `polledSources: [any PolledSessionSource]`, `syncPolledTools()` replacing `syncOpenWebUI()`, `polledById` + `polledSession(for:)` for title and model; add the `openCodeReader:` init param.
-- [ ] `AppDelegate`: inject `OpenCodeSessionReader()`.
+- [x] `SessionListViewModel`: `polledSources: [any PolledSessionSource]`, `syncPolledTools()` replacing `syncOpenWebUI()`, `polledById` + `polledSession(for:)` for title and model; add the `openCodeReader:` init param.
+- [x] `AppDelegate`: inject `OpenCodeSessionReader()`.
 
 ### Step 5: Opening rows
-- [ ] `SessionAction.execute`: `.openCode` cases for active/inactive/recall targets → `openOpenCodeSession(id:)`: desktop deep link if installed, else resume `opencode -s <id>` via `TerminalController.resume` in `detectFrontmostTerminal()`, else clipboard.
+- [x] `SessionAction.execute`: `.openCode` cases for active/inactive/recall targets → `openOpenCodeSession(id:)`: desktop deep link if installed, else resume `opencode -s <id>` via `TerminalController.resume` in `detectFrontmostTerminal()`, else clipboard.
 
 ### Step 6: History adapter
-- [ ] `Sources/SeshctlRecall/Adapters/OpenCodeAdapter.swift` (see Architecture step 7); register it in `AdapterRegistry.defaultAdapters()`.
+- [x] `Sources/SeshctlRecall/Adapters/OpenCodeAdapter.swift` (see Architecture step 7); register it in `AdapterRegistry.defaultAdapters()`.
 
 ### Step 7: Write tests
-- [ ] `Tests/SeshctlCoreTests/OpenCodeFixture.swift`: create a temp SQLite DB with the real `session_v2`/`session_message`/`session_part` DDL (copied from 2.4.4) and helpers to insert sessions, messages, and parts.
-- [ ] `OpenCodeTests`: reader returns top-level non-archived sessions only (child with `parent_id` excluded; archived excluded; >14 days excluded; limit honored).
-- [ ] Last ask = newest user `$.text`; last reply = text parts of the newest assistant message (reasoning/tool parts ignored); nil reply when the newest assistant has only tool parts.
-- [ ] Status: busy > idle → working; busy older than 10 min → idle/completed; idle < 1h → idle; > 1h → completed.
-- [ ] Model parsed from `$.id`; invalid ids (`../x`, `foo`) dropped; missing DB → nil; malformed DB → nil; unchanged mtime returns cached result without reopening.
-- [ ] `isValidSessionId` / `sessionDeepLink` accept `ses_dc119604dffeWZUDZGXqBGX5xb` and reject injection-shaped ids.
-- [ ] Shared sync (`PolledSessionSyncTests` or extended existing): OpenCode rows insert with `hostAppBundleId = ai.opencode.desktop`, update in place, stay user-ended until newer activity, delete when the session leaves the window, and never touch Open WebUI rows (and vice versa).
-- [ ] `OpenCodeAdapterTests`: indexes user + completed assistant text, skips incomplete assistant messages and reasoning/tool parts, reports titles, cursor round-trips and `>=` re-read doesn't duplicate, a missing DB keeps the cursor.
-- [ ] `OpenCodeIntegrationTests` (UI): Enter with the app installed opens `opencode://session/<id>`; without the app it runs a resume script containing `opencode -s <id>` in the frontmost terminal; a History result routes the same way; the VM shows the OpenCode title/model on rows.
-- [ ] `TerminalControllerTests`: `buildResumeCommand` for `.openCode`.
-- [ ] Run coverage; `OpenCode.swift` and the sync file must be ≥60%.
+- [x] `Tests/SeshctlCoreTests/OpenCodeFixture.swift`: create a temp SQLite DB with the real `session_v2`/`session_message`/`session_part` DDL (copied from 2.4.4) and helpers to insert sessions, messages, and parts.
+- [x] `OpenCodeTests`: reader returns top-level non-archived sessions only (child with `parent_id` excluded; archived excluded; >14 days excluded; limit honored).
+- [x] Last ask = newest user `$.text`; last reply = text parts of the newest assistant message (reasoning/tool parts ignored); nil reply when the newest assistant has only tool parts.
+- [x] Status: busy > idle → working; busy older than 10 min → idle/completed; idle < 1h → idle; > 1h → completed.
+- [x] Model parsed from `$.id`; invalid ids (`../x`, `foo`) dropped; missing DB → nil; malformed DB → nil; unchanged mtime returns cached result without reopening.
+- [x] `isValidSessionId` / `sessionDeepLink` accept `ses_dc119604dffeWZUDZGXqBGX5xb` and reject injection-shaped ids.
+- [x] Shared sync (`PolledSessionSyncTests` or extended existing): OpenCode rows insert with `hostAppBundleId = ai.opencode.desktop`, update in place, stay user-ended until newer activity, delete when the session leaves the window, and never touch Open WebUI rows (and vice versa).
+- [x] `OpenCodeAdapterTests`: indexes user + completed assistant text, skips incomplete assistant messages and reasoning/tool parts, reports titles, cursor round-trips and `>=` re-read doesn't duplicate, a missing DB keeps the cursor.
+- [x] `OpenCodeIntegrationTests` (UI): Enter with the app installed opens `opencode://session/<id>`; without the app it runs a resume script containing `opencode -s <id>` in the frontmost terminal; a History result routes the same way; the VM shows the OpenCode title/model on rows.
+- [x] `TerminalControllerTests`: `buildResumeCommand` for `.openCode`.
+- [x] Run coverage; `OpenCode.swift` and the sync file must be ≥60%.
 
 ### Step 8: Docs
-- [ ] `AGENTS.md`: "OpenCode (polled, no hooks)" section; update "Adding an LLM Tool" to mention `PolledSessionSource`.
-- [ ] `README.md`: compatibility row (desktop + TUI; Enter opens the desktop app, else `opencode -s` in a terminal; no waiting state).
+- [x] `AGENTS.md`: "OpenCode (polled, no hooks)" section; update "Adding an LLM Tool" to mention `PolledSessionSource`.
+- [x] `README.md`: compatibility row (desktop + TUI; Enter opens the desktop app, else `opencode -s` in a terminal; no waiting state).
 
 ### Step 9: Manual verification
+**Blocked on the implementing machine:** it had no OpenCode install (no `/Applications/OpenCode.app`, no `~/.local/share/opencode/`, no `opencode` on PATH), so none of these could be run. The fixture's DDL came from OpenCode's source at the 2.4.4 tag instead of a local database. Run these on a machine with OpenCode before relying on the feature.
 - [ ] `make install`; chat in OpenCode desktop → row appears, dot pulses while generating, Enter opens the session in the app.
 - [ ] Run `/Applications/OpenCode.app/Contents/Resources/opencode-cli` in Ghostty in a repo → confirm TUI sessions land in the same DB with the right `directory`, and appear as rows.
 - [ ] Type a word from an OpenCode chat → History result; Enter opens it.
@@ -174,6 +175,17 @@ Nothing new is persisted beyond the existing `sessions` rows and recall store. R
 - [ ] [test] Existing Open WebUI tests pass unchanged after the sync refactor.
 - [ ] [test] Unsafe session ids never reach a URL or shell command.
 - [ ] [test-manual] A real desktop session and a real TUI session both show up and open correctly on OpenCode 2.4.4.
+
+## Deviations from the plan (implementation notes)
+- **Fixture DDL source.** Not copied from a local 2.4.4 database (none on the implementing machine); taken from `packages/core/src/database/schema.gen.ts` at the `v2.4.4` tag of `anomalyco/opencode`.
+- **`session_part` has no `seq`.** Parts link to their message by `message_id` and are ordered by `ordinal`; the `(session_id, type, seq)` index is on `session_message`.
+- **Inline parts.** With `experimental.part_rows` off (and on older messages) assistant parts are inline at `session_message.data → $.content[]`. Reader and adapter read part rows first, inline second.
+- **Working timeout is measured from the last activity, not from `time_busy`.** Activity = newest of the session's times, its last messages' and the current reply's parts' `time_updated`. "Busy for less than 10 min" as written would have dropped any coding turn longer than 10 minutes to idle mid-run.
+- **The model pill shows the id as stored**, not through `TranscriptModelScanner.displayName`. The plan assumed `gpt-oss:20b` passes through unchanged; it comes out as `GPT-oss:20b`.
+- **History skips subagent sessions** (`parent_id` set), like rows do: their `user` message is the parent agent's prompt.
+- **A pending prompt hides the previous reply.** When the newest `user` message is newer than the newest `assistant` message, `lastReply` is nil so the row shows the prompt.
+- **`PolledSession.directory` is already resolved** by each reader (falls back to the app's name), so there's no `sessionDirectory(fallbackName:)`.
+- **Bundled `opencode-cli` fallback not added.** The terminal path only runs when the desktop app is absent, and then the bundled CLI is absent too.
 
 ## Edge Cases
 - **No waiting state.** Permission prompts aren't persisted in the DB, so a session blocked on a permission shows as working (busy, not idle) until the 10-min timeout. Document it. Revisit if the server's HTTP API (`opencode api`, password in `~/.config/opencode/service.json`) proves worth querying later. That's out of scope here.

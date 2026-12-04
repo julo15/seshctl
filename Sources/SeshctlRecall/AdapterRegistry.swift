@@ -6,6 +6,6 @@ import Foundation
 
 public enum AdapterRegistry {
     public static func defaultAdapters() -> [any Adapter] {
-        [ClaudeAdapter(), CodexAdapter(), GeminiAdapter(), OpenWebUIAdapter()]
+        [ClaudeAdapter(), CodexAdapter(), GeminiAdapter(), OpenWebUIAdapter(), OpenCodeAdapter()]
     }
 }

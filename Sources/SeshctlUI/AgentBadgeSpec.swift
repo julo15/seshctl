@@ -73,6 +73,7 @@ extension AgentBadgeSpec {
         case .gemini: return AgentBadgeSpec(glyph: .letter("G"), color: .blue)
         case .cursor: return AgentBadgeSpec(glyph: .letter("C"), color: .purple)
         case .openWebUI: return AgentBadgeSpec(glyph: .letter("O"), color: Color(white: 0.15))
+        case .openCode: return AgentBadgeSpec(glyph: .letter("O"), color: Color(white: 0.4))
         }
     }
 

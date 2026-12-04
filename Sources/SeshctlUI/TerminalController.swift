@@ -331,6 +331,9 @@ public enum TerminalController {
         case .gemini: binary = "gemini"
         case .codex: binary = "codex"
         case .cursor, .openWebUI: return nil
+        // `opencode -s <id>`. Launch args aren't recorded for polled rows,
+        // and the id is checked because it comes from OpenCode's database.
+        case .openCode: return OpenCode.resumeCommand(sessionId: conversationId)
         }
 
         var parts = [binary]
@@ -345,7 +348,7 @@ public enum TerminalController {
             parts.append("resume")
         case .claude, .gemini:
             parts.append("--resume")
-        case .cursor, .openWebUI:
+        case .cursor, .openWebUI, .openCode:
             return nil  // Unreachable — earlier switch already returned nil for these.
         }
         parts.append(conversationId)

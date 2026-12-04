@@ -3768,7 +3768,7 @@ struct SessionListViewModelTests {
     @Test("historyTitle handles an agent that isn't a SessionTool")
     @MainActor
     func historyTitleUnknownAgentFallsBack() async throws {
-        #expect(SessionTool(rawValue: "opencode") == nil)
+        #expect(SessionTool(rawValue: "aider") == nil)
         let db = try SeshctlDatabase.temporary()
         let (_, path) = try liveTitledSession(
             db: db, conversationId: "foreign-live", pid: 9203, aiTitle: "Live title")
@@ -3776,9 +3776,9 @@ struct SessionListViewModelTests {
         let vm = SessionListViewModel(database: db, enableGC: false)
         vm.refresh()
 
-        let live = titledHistoryResult("foreign-live", agent: "opencode", title: "From the index")
-        let indexed = titledHistoryResult("foreign-indexed", agent: "opencode", title: "From the index")
-        let untitled = titledHistoryResult("foreign-untitled", agent: "opencode", title: nil)
+        let live = titledHistoryResult("foreign-live", agent: "aider", title: "From the index")
+        let indexed = titledHistoryResult("foreign-indexed", agent: "aider", title: "From the index")
+        let untitled = titledHistoryResult("foreign-untitled", agent: "aider", title: nil)
         vm.recallSearchProvider = { _ in
             RecallSearchResponse(results: [live, indexed, untitled], indexingCount: nil)
         }

@@ -163,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await RecallService.warmTextIndex()
             }
 
-            let vm = SessionListViewModel(database: db, defaults: .standard, openWebUIReader: OpenWebUIChatReader())
+            let vm = SessionListViewModel(database: db, defaults: .standard, openWebUIReader: OpenWebUIChatReader(), openCodeReader: OpenCodeSessionReader())
             viewModel = vm
 
             // Claude Code (cloud) connection store. Cookies live in

@@ -211,6 +211,7 @@ public extension SessionTool {
         case .gemini: return "Gemini"
         case .cursor: return "Cursor"
         case .openWebUI: return "Open WebUI"
+        case .openCode: return "OpenCode"
         }
     }
 }
