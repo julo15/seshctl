@@ -93,11 +93,13 @@ struct OpenCodeFixture {
         String(data: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), encoding: .utf8)!
     }
 
-    /// Times are epoch milliseconds, as OpenCode writes them.
+    /// Times are epoch milliseconds, as OpenCode writes them. `created`
+    /// defaults to `updated`: a session with no messages was last touched
+    /// when it was made.
     func addSession(
         id: String, parent: String? = nil, directory: String = "/repo", title: String? = "Session",
         model: String? = #"{"id":"gpt-oss:20b","providerID":"ollama"}"#,
-        created: Int64 = 1_000, updated: Int64, busy: Int64? = nil, idle: Int64? = nil,
+        created: Int64? = nil, updated: Int64, busy: Int64? = nil, idle: Int64? = nil,
         archived: Int64? = nil, messages: [Message] = []
     ) throws {
         try DatabaseQueue(path: databaseURL.path).write { db in
@@ -105,7 +107,7 @@ struct OpenCodeFixture {
                 INSERT INTO session_v2 (id, project_id, parent_id, slug, directory, title, version, model,
                     time_created, time_updated, time_busy, time_idle, time_archived)
                 VALUES (?, 'prj', ?, 'slug', ?, ?, '2.4.4', ?, ?, ?, ?, ?, ?)
-                """, arguments: [id, parent, directory, title, model, created, updated, busy, idle, archived])
+                """, arguments: [id, parent, directory, title, model, created ?? updated, updated, busy, idle, archived])
             for (index, message) in messages.enumerated() {
                 try Self.insert(message, seq: index, sessionId: id, db: db)
             }
@@ -156,6 +158,8 @@ struct OpenCodeFixture {
         }
     }
 
+    /// A session-row write only: the reader doesn't count it as activity,
+    /// so don't use it to make a session look used.
     func rename(sessionId: String, title: String, at time: Int64) throws {
         try DatabaseQueue(path: databaseURL.path).write { db in
             try db.execute(sql: "UPDATE session_v2 SET title = ?, time_updated = ? WHERE id = ?",

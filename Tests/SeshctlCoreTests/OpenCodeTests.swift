@@ -121,6 +121,27 @@ struct OpenCodeTests {
         #expect(read(fixture, limit: 2)?.map(\.id) == ["ses_b", "ses_a"])
     }
 
+    @Test("the 20 are picked by activity, so rewritten idle sessions can't push out a running one")
+    func picksByActivity() throws {
+        let fixture = try OpenCodeFixture()
+        // A long turn: its row was last written when it went busy 25 minutes
+        // ago; only its reply's parts have moved since.
+        try fixture.addSession(id: "ses_running", created: Self.nowMs - 30 * Self.minute,
+                               updated: Self.nowMs - 25 * Self.minute, busy: Self.nowMs - 25 * Self.minute, messages: [
+            .user("refactor", at: Self.nowMs - 25 * Self.minute),
+            Message(type: "assistant", completed: false, parts: [.text("going")],
+                    time: Self.nowMs - 25 * Self.minute, partsUpdated: Self.nowMs - 5_000),
+        ])
+        // Idle for hours, but OpenCode rewrote their rows a minute ago.
+        for id in ["ses_quiet1", "ses_quiet2"] {
+            try fixture.addSession(id: id, created: Self.nowMs - 6 * 60 * Self.minute, updated: Self.nowMs - Self.minute,
+                                   busy: Self.nowMs - 5 * 60 * Self.minute, idle: Self.nowMs - 5 * 60 * Self.minute)
+        }
+        let sessions = try #require(read(fixture, limit: 2))
+        #expect(sessions.first?.id == "ses_running")
+        #expect(sessions.count == 2)
+    }
+
     @Test("rows whose id couldn't go in a URL or command are dropped")
     func dropsInvalidIds() throws {
         let fixture = try OpenCodeFixture()
@@ -210,6 +231,19 @@ struct OpenCodeTests {
         let session = try #require(read(fixture)?.first)
         #expect(session.updatedAt == OpenCode.date(fromMillis: Self.nowMs - 5_000))
         #expect(session.sessionStatus(now: Self.now) == .working)
+    }
+
+    @Test("a session row written without new messages isn't activity")
+    func sessionRowWriteIsNotActivity() throws {
+        let fixture = try OpenCodeFixture()
+        // Last turn ended 5 hours ago; OpenCode touched the session row a
+        // minute ago without adding anything (seen on the desktop app).
+        try fixture.addSession(id: "ses_quiet", created: Self.nowMs - 302 * Self.minute, updated: Self.nowMs - Self.minute,
+                               busy: Self.nowMs - 301 * Self.minute, idle: Self.nowMs - 300 * Self.minute,
+                               messages: OpenCodeFixture.exchange(ask: "q", reply: "r", at: Self.nowMs - 300 * Self.minute))
+        let session = try #require(read(fixture)?.first)
+        #expect(session.updatedAt == OpenCode.date(fromMillis: Self.nowMs - 300 * Self.minute))
+        #expect(session.sessionStatus(now: Self.now) == .completed)
     }
 
     @Test("missing database: nil")

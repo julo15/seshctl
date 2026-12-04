@@ -192,7 +192,7 @@ public final class OpenCodeSessionReader: PolledSessionSource {
     public var hostAppBundleId: String { OpenCode.bundleId }
     public var hostAppName: String { OpenCode.appName }
 
-    /// The current sessions, newest first. Nil when the database doesn't
+    /// The current sessions, newest activity first. Nil when the database doesn't
     /// exist or can't be read (a schema this doesn't understand included):
     /// callers must leave existing rows alone then.
     public func sessions(now: Date = Date()) -> [PolledSession]? {
@@ -233,6 +233,12 @@ public final class OpenCodeSessionReader: PolledSessionSource {
     /// after them, SQLite computed the messages and part text for every
     /// session in the window and then threw most away: 142 ms against 10 ms
     /// on a 600-session database, on the main thread, every 2s of a turn.
+    ///
+    /// The 20 are picked by the session's own activity columns (created,
+    /// busy, idle), not `time_updated`: OpenCode rewrites idle sessions' rows
+    /// (see `session(from:)`), and enough of those could push a session
+    /// that's mid-turn out of the 20, deleting its row. `time_updated` only
+    /// bounds the window, since it's never older than the others.
     func read(since: Date) throws -> [PolledSession] {
         let queue = try OpenCode.openReadOnly(databaseURL: databaseURL)
         return try queue.read { db in
@@ -247,7 +253,7 @@ public final class OpenCodeSessionReader: PolledSessionSource {
                 FROM (
                     SELECT * FROM session_v2
                     WHERE parent_id IS NULL AND time_archived IS NULL AND time_updated >= ?
-                    ORDER BY time_updated DESC
+                    ORDER BY MAX(time_created, COALESCE(time_busy, 0), COALESCE(time_idle, 0)) DESC
                     LIMIT ?) s
                 LEFT JOIN session_message u ON u.id = (
                     SELECT id FROM session_message
@@ -255,9 +261,8 @@ public final class OpenCodeSessionReader: PolledSessionSource {
                 LEFT JOIN session_message a ON a.id = (
                     SELECT id FROM session_message
                     WHERE session_id = s.id AND type = 'assistant' ORDER BY seq DESC LIMIT 1)
-                ORDER BY s.time_updated DESC
                 """, arguments: [Int64(since.timeIntervalSince1970 * 1000), limit])
-            return rows.compactMap(Self.session(from:))
+            return rows.compactMap(Self.session(from:)).sorted { $0.updatedAt > $1.updatedAt }
         }
     }
 
@@ -265,13 +270,20 @@ public final class OpenCodeSessionReader: PolledSessionSource {
         guard let id: String = row["id"], OpenCode.isValidSessionId(id) else { return nil }
         let busy: Int64? = row["time_busy"]
         let idle: Int64? = row["time_idle"]
-        // The session row isn't touched on every streamed token, but the
-        // reply's parts are. Taking the newest of them keeps a long turn
-        // "working" for as long as it's producing output, rather than timing
-        // out 10 minutes after the turn began.
-        let times: [Int64?] = [row["time_updated"], busy, idle, row["user_updated"], row["assistant_updated"], row["parts_updated"]]
+        // Activity is the conversation moving, not the session row being
+        // written. `session_v2.time_updated` also moves when OpenCode touches
+        // the row for its own reasons (desktop 2.4.4 bumped an untouched
+        // session's hours after its last turn, leaving busy, idle and the
+        // parts alone), and counting it marked the row unread and moved it
+        // to the top. `time_created` is the floor for a session with no
+        // messages yet. The session row isn't touched
+        // on every streamed token, but the reply's parts are; taking the
+        // newest of them keeps a long turn "working" for as long as it's
+        // producing output, rather than timing out 10 minutes after it began.
+        let rawCreated: Int64? = row["time_created"]
+        let times: [Int64?] = [rawCreated, busy, idle, row["user_updated"], row["assistant_updated"], row["parts_updated"]]
         let updated = times.compactMap { $0 }.max() ?? 0
-        let created: Int64 = row["time_created"] ?? updated
+        let created = rawCreated ?? updated
 
         let userSeq: Int64? = row["user_seq"]
         let assistantSeq: Int64? = row["assistant_seq"]

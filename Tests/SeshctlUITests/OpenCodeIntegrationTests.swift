@@ -238,6 +238,33 @@ struct OpenCodeIntegrationTests {
         #expect(vm.modelsById[working.id] == "gpt-oss:20b")
     }
 
+    @Test("OpenCode rewriting an untouched session's row doesn't make it unread or move it")
+    @MainActor
+    func sessionRowRewriteStaysRead() throws {
+        let fixture = try OpenCodeFixture()
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        try fixture.addSession(id: "ses_quiet", created: now - 3 * 60 * 60_000, updated: now - 2 * 60 * 60_000,
+                               busy: now - 2 * 60 * 60_000 - 5_000, idle: now - 2 * 60 * 60_000,
+                               messages: OpenCodeFixture.exchange(ask: "q", reply: "r", at: now - 2 * 60 * 60_000))
+        let db = try SeshctlDatabase.temporary()
+        let vm = SessionListViewModel(database: db, enableGC: false,
+                                      openCodeReader: OpenCodeSessionReader(databaseURL: fixture.databaseURL))
+        vm.refresh()
+        let row = try #require(vm.sessions.first)
+        vm.markSessionRead(row)
+        vm.refresh()
+        #expect(!vm.unreadSessionIds.contains(row.id))
+
+        // Later than the read, the app writes the session row and nothing else.
+        try fixture.rename(sessionId: "ses_quiet", title: "Session", at: Int64(Date().timeIntervalSince1970 * 1000) + 1_000)
+        let after = SessionListViewModel(database: db, enableGC: false,
+                                         openCodeReader: OpenCodeSessionReader(databaseURL: fixture.databaseURL))
+        after.refresh()
+        let stored = try #require(try db.listSessions(limit: 10).first)
+        #expect(stored.updatedAt == row.updatedAt)
+        #expect(!after.unreadSessionIds.contains(row.id))
+    }
+
     @Test("both polled tools sync side by side")
     @MainActor
     func bothToolsSync() throws {
@@ -285,8 +312,14 @@ struct OpenCodeIntegrationTests {
         vm.refresh()
         #expect(try db.listSessions(limit: 10).first?.status == .stale)
 
+        // OpenCode rewriting the session row (a rename) isn't use.
+        try fixture.rename(sessionId: "ses_a", title: "Renamed", at: now + 30_000)
+        SessionListViewModel(database: db, enableGC: false,
+                             openCodeReader: OpenCodeSessionReader(databaseURL: fixture.databaseURL)).refresh()
+        #expect(try db.listSessions(limit: 10).first?.status == .stale)
+
         // The session is used again: the row comes back.
-        try fixture.rename(sessionId: "ses_a", title: "Back", at: now + 60_000)
+        try fixture.addMessage(.user("back again", at: now + 60_000), sessionId: "ses_a")
         let reader = OpenCodeSessionReader(databaseURL: fixture.databaseURL)
         SessionListViewModel(database: db, enableGC: false, openCodeReader: reader).refresh()
         #expect(try db.listSessions(limit: 10).first?.status == .idle)
