@@ -158,6 +158,8 @@ struct OpenCodeFixture {
         }
     }
 
+    /// A session-row write only: the reader doesn't count it as activity,
+    /// so don't use it to make a session look used.
     func rename(sessionId: String, title: String, at time: Int64) throws {
         try DatabaseQueue(path: databaseURL.path).write { db in
             try db.execute(sql: "UPDATE session_v2 SET title = ?, time_updated = ? WHERE id = ?",
