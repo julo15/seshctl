@@ -22,7 +22,19 @@ import SeshctlCore
 public final class RemoteBrowserCoordinator {
     private var managedTab: ManagedTab?
 
-    public init() {}
+    /// Looks up the user's default browser. Production asks LaunchServices;
+    /// tests replace it so they don't depend on the host's default browser
+    /// (which may not be Chrome, Arc or Safari).
+    let defaultBrowserProvider: () -> BrowserApp?
+
+    public init() {
+        self.defaultBrowserProvider = BrowserController.defaultBrowser
+    }
+
+    /// Test seam: a coordinator with a fixed default browser.
+    init(defaultBrowserProvider: @escaping () -> BrowserApp?) {
+        self.defaultBrowserProvider = defaultBrowserProvider
+    }
 
     /// Three-step decision (ordered fast-path first):
     /// 1. If we have a tracked managed tab, run the navigate script against
@@ -38,7 +50,7 @@ public final class RemoteBrowserCoordinator {
     ///    tab. If the default isn't supported, fall through to
     ///    `env.openURL(url)` with no tracking.
     public func openOrFocus(url: URL, environment: SystemEnvironment? = nil) {
-        openOrFocus(url: url, environment: environment, defaultBrowser: BrowserController.defaultBrowser())
+        openOrFocus(url: url, environment: environment, defaultBrowser: defaultBrowserProvider())
     }
 
     // MARK: - Internals (exposed for tests via parameter injection)

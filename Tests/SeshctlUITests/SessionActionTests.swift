@@ -687,24 +687,13 @@ struct SessionActionTests {
     func openRemoteRoutesThroughCoordinator() {
         let env = MockSystemEnvironment()
         env.runningApps = ["com.google.Chrome"]
-        // The coordinator's public openOrFocus(url:environment:) calls
-        // BrowserController.defaultBrowser() which queries the host machine's
-        // LaunchServices and is unmockable. Make the open-script provider
-        // robust to whichever browser the host returns by emitting the
-        // matching "<browser>:ok" sentinel for each.
         env.appleScriptOutputProvider = { script in
-            // Coordinator's step-3 open script — emit the right sentinel for
-            // whichever supported browser the host's default happens to be.
-            if script.contains("make new tab") {
-                if script.contains("Google Chrome") { return "chrome:ok" }
-                if script.contains("Arc") { return "arc:ok" }
-                if script.contains("Safari") { return "safari:ok" }
-            }
-            // Coordinator's step-1 navigate (no managed tab on first call) and
-            // step-2 focus probe — both miss.
-            return ""
+            // Step 3's open script succeeds in Chrome; step 1 (no managed
+            // tab yet) and the step 2 focus probe both miss.
+            script.contains("make new tab") ? "chrome:ok" : ""
         }
-        let coordinator = RemoteBrowserCoordinator()
+        // Pin the default browser so the test doesn't depend on the host's.
+        let coordinator = RemoteBrowserCoordinator(defaultBrowserProvider: { .chrome })
         let url = URL(string: "https://claude.ai/code/session_xyz")!
         var dismissed = false
 
@@ -718,16 +707,34 @@ struct SessionActionTests {
         )
 
         #expect(dismissed)
-        // Coordinator's open script ran (proves the coordinator path was taken).
-        #expect(env.executedScripts.contains { $0.contains("make new tab") })
-        // No NSWorkspace fallback IF the host's default is one of our supported
-        // browsers (Chrome/Arc/Safari) — open script succeeds and tab is tracked.
-        // If the host's default is unsupported (e.g. Firefox), defaultBrowser()
-        // returns nil and the coordinator falls through to env.openURL — in
-        // which case "make new tab" would not appear in executedScripts and
-        // the assertion above would already have failed. So reaching here
-        // means we're in the supported-default branch.
+        // The coordinator's open script ran in Chrome, so no NSWorkspace fallback.
+        #expect(env.executedScripts.contains { $0.contains("make new tab") && $0.contains("Google Chrome") })
         #expect(env.openedURLs.isEmpty)
+    }
+
+    @Test("openRemote with an unsupported default browser opens the URL directly")
+    @MainActor
+    func openRemoteUnsupportedDefaultBrowserOpensURL() {
+        let env = MockSystemEnvironment()
+        env.runningApps = []
+        env.appleScriptOutputProvider = { _ in "" }
+        // A default browser outside Chrome/Arc/Safari (e.g. Firefox) resolves to nil.
+        let coordinator = RemoteBrowserCoordinator(defaultBrowserProvider: { nil })
+        let url = URL(string: "https://claude.ai/code/session_xyz")!
+        var dismissed = false
+
+        SessionAction.execute(
+            target: .openRemote(url),
+            markRead: { _ in },
+            rememberFocused: { _ in },
+            dismiss: { dismissed = true },
+            environment: env,
+            remoteBrowserCoordinator: coordinator
+        )
+
+        #expect(dismissed)
+        #expect(!env.executedScripts.contains { $0.contains("make new tab") })
+        #expect(env.openedURLs == [url])
     }
 
     @Test("openRemote falls back to BrowserController when no coordinator (back-compat)")
