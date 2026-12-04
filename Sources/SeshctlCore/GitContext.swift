@@ -1,6 +1,6 @@
 import Foundation
 
-public struct GitContext: Sendable {
+public struct GitContext: Sendable, Equatable {
     public let repoName: String?
     public let branch: String?
 
@@ -9,26 +9,29 @@ public struct GitContext: Sendable {
         self.branch = branch
     }
 
-    public static func detect(directory: String) -> GitContext {
-        let repoName = resolveRepoName(directory: directory)
-        let branch = resolveBranch(directory: directory)
+    /// Each `git` call is killed after `timeout` seconds (a folder on a hung
+    /// network volume would otherwise block the caller forever) and counts
+    /// as failed.
+    public static func detect(directory: String, timeout: TimeInterval = 2) -> GitContext {
+        let repoName = resolveRepoName(directory: directory, timeout: timeout)
+        let branch = resolveBranch(directory: directory, timeout: timeout)
         return GitContext(repoName: repoName, branch: branch)
     }
 
     // MARK: - Private
 
-    private static func resolveRepoName(directory: String) -> String? {
-        if let remoteURL = runGit(directory: directory, arguments: ["remote", "get-url", "origin"]) {
+    private static func resolveRepoName(directory: String, timeout: TimeInterval) -> String? {
+        if let remoteURL = runGit(directory: directory, arguments: ["remote", "get-url", "origin"], timeout: timeout) {
             return parseRepoName(from: remoteURL)
         }
-        if let toplevel = runGit(directory: directory, arguments: ["rev-parse", "--show-toplevel"]) {
+        if let toplevel = runGit(directory: directory, arguments: ["rev-parse", "--show-toplevel"], timeout: timeout) {
             return URL(fileURLWithPath: toplevel).lastPathComponent
         }
         return nil
     }
 
-    private static func resolveBranch(directory: String) -> String? {
-        guard let branch = runGit(directory: directory, arguments: ["rev-parse", "--abbrev-ref", "HEAD"]) else {
+    private static func resolveBranch(directory: String, timeout: TimeInterval) -> String? {
+        guard let branch = runGit(directory: directory, arguments: ["rev-parse", "--abbrev-ref", "HEAD"], timeout: timeout) else {
             return nil
         }
         return branch == "HEAD" ? nil : branch
@@ -56,7 +59,7 @@ public struct GitContext: Sendable {
         return lastComponent
     }
 
-    private static func runGit(directory: String, arguments: [String]) -> String? {
+    private static func runGit(directory: String, arguments: [String], timeout: TimeInterval) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         process.arguments = ["-C", directory] + arguments
@@ -65,10 +68,17 @@ public struct GitContext: Sendable {
         let pipe = Pipe()
         process.standardOutput = pipe
 
+        // The output is one short line, far below the pipe's buffer, so
+        // waiting before reading can't deadlock.
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         do {
             try process.run()
-            process.waitUntilExit()
         } catch {
+            return nil
+        }
+        if exited.wait(timeout: .now() + timeout) == .timedOut {
+            process.terminate()
             return nil
         }
 

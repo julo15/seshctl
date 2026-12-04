@@ -192,17 +192,18 @@ struct OpenWebUIIntegrationTests {
     @MainActor
     func throughCoordinator() throws {
         let env = try Self.environment()
-        // Every browser script misses, so the coordinator ends at either
-        // its open-tab script or `env.openURL`, depending on the host's
-        // default browser. Either way the chat URL must reach it.
+        // Every browser script misses, and the default browser is pinned to
+        // an unsupported one (nil), so the coordinator ends at `env.openURL`
+        // whatever the host's default browser is.
         env.appleScriptOutputProvider = { _ in "" }
         var dismissed = 0
+        let coordinator = RemoteBrowserCoordinator(defaultBrowserProvider: { nil })
         SessionAction.execute(
             target: .activeSession(Self.session()), markRead: { _ in }, rememberFocused: { _ in },
-            dismiss: { dismissed += 1 }, environment: env, remoteBrowserCoordinator: RemoteBrowserCoordinator())
+            dismiss: { dismissed += 1 }, environment: env, remoteBrowserCoordinator: coordinator)
         #expect(dismissed == 1)
-        #expect(env.openedURLs == [Self.expectedURL]
-                || env.executedScripts.contains { $0.contains(Self.expectedURL.absoluteString) })
+        #expect(env.openedURLs == [Self.expectedURL])
+        #expect(!env.executedScripts.contains { $0.contains("make new tab") })
     }
 
     @Test("fork isn't routed to Open WebUI")

@@ -60,8 +60,13 @@ extension SeshctlDatabase {
                     session.lastAsk = chat.lastAsk.map(Self.clipPreview)
                     session.lastReply = chat.lastReply.map(Self.clipPreview)
                     session.startedAt = chat.createdAt
-                    session.gitRepoName = chat.gitRepoName
-                    session.gitBranch = chat.gitBranch
+                    // Only a lookup that found a repo replaces the stored
+                    // one: a deleted folder or a failed `git` run keeps the
+                    // row's color and repo group.
+                    if let repo = chat.gitRepoName {
+                        session.gitRepoName = repo
+                        session.gitBranch = chat.gitBranch
+                    }
                     if let read = chat.lastReadAt, read > (session.lastReadAt ?? .distantPast) {
                         session.lastReadAt = read
                     }

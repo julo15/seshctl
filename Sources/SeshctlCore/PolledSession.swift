@@ -23,8 +23,9 @@ public struct PolledSession: Sendable, Equatable {
     public var lastReply: String?
     /// A reply is being generated.
     public var isGenerating: Bool
-    /// The folder's git repo and branch, for readers that look them up
-    /// (`GitContextCache`). They give the row its repo color and tree group.
+    /// The folder's git repo and branch. Readers leave them nil;
+    /// `SessionListViewModel` fills them from `GitContextCache` before the
+    /// sync. They give the row its repo color and tree group.
     public var gitRepoName: String?
     public var gitBranch: String?
 

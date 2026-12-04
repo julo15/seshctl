@@ -25,7 +25,7 @@ public final class RemoteBrowserCoordinator {
     /// Looks up the user's default browser. Production asks LaunchServices;
     /// tests replace it so they don't depend on the host's default browser
     /// (which may not be Chrome, Arc or Safari).
-    let defaultBrowserProvider: () -> BrowserApp?
+    private let defaultBrowserProvider: () -> BrowserApp?
 
     public init() {
         self.defaultBrowserProvider = BrowserController.defaultBrowser

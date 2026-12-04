@@ -268,14 +268,17 @@ public final class SessionListViewModel: ObservableObject {
     /// `refresh()` mirrors into `sessions`. Empty by default, and in tests,
     /// so nothing reads a real database; the app passes a reader per tool.
     private let polledSources: [any PolledSessionSource]
+    /// Repo and branch of polled sessions' folders (OpenCode, Open WebUI).
+    private let gitContextCache: GitContextCache
 
     /// Each polled tool's sessions from its reader's last successful read,
     /// by the tool's session id. Rows take their title and model from here
     /// (polled tools have no transcript).
     private var polledById: [SessionTool: [String: PolledSession]] = [:]
 
-    public init(database: SeshctlDatabase, refreshInterval: TimeInterval = 2.0, enableGC: Bool = true, focusMemoryWindow: TimeInterval = 30, defaults: UserDefaults = .standard, projectsRoot: URL = TranscriptParser.defaultProjectsRoot, openWebUIReader: OpenWebUIChatReader? = nil, openCodeReader: OpenCodeSessionReader? = nil) {
+    public init(database: SeshctlDatabase, refreshInterval: TimeInterval = 2.0, enableGC: Bool = true, focusMemoryWindow: TimeInterval = 30, defaults: UserDefaults = .standard, projectsRoot: URL = TranscriptParser.defaultProjectsRoot, openWebUIReader: OpenWebUIChatReader? = nil, openCodeReader: OpenCodeSessionReader? = nil, gitContextCache: GitContextCache = GitContextCache()) {
         self.database = database
+        self.gitContextCache = gitContextCache
         let sources: [(any PolledSessionSource)?] = [openWebUIReader, openCodeReader]
         self.polledSources = sources.compactMap { $0 }
         self.projectsRoot = projectsRoot
@@ -363,7 +366,10 @@ public final class SessionListViewModel: ObservableObject {
     private func syncPolledTools() {
         let now = Date()
         for source in polledSources {
-            guard let polled = source.sessions(now: now) else { continue }
+            guard let read = source.sessions(now: now) else { continue }
+            // Applied on every refresh, not only when the tool's database
+            // changes, so a branch switch shows up within the cache's TTL.
+            let polled = read.map { withGitContext($0, now: now) }
             polledById[source.tool] = Dictionary(polled.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             do {
                 try database.syncPolledSessions(
@@ -373,6 +379,17 @@ public final class SessionListViewModel: ObservableObject {
                 Self.polledLog.error("\(source.tool.rawValue, privacy: .public) sync failed: \(String(describing: error), privacy: .public)")
             }
         }
+    }
+
+    /// The folder's repo and branch, so the row shares its repo color and
+    /// tree group with hook-fed rows for the same repo. Never waits on `git`:
+    /// a folder not looked up yet gets its repo on a later refresh.
+    private func withGitContext(_ session: PolledSession, now: Date) -> PolledSession {
+        guard let context = gitContextCache.context(for: session.directory, now: now) else { return session }
+        var session = session
+        session.gitRepoName = context.repoName
+        session.gitBranch = context.branch
+        return session
     }
 
     /// The reader's view of a polled row's session, or nil for other tools

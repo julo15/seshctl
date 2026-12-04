@@ -363,40 +363,16 @@ struct OpenCodeTests {
 
     // MARK: - Git context
 
-    @Test("the reader fills each session's repo and branch from its folder")
-    func readerFillsGitContext() throws {
+    @Test("the reader leaves repo and branch to the view model")
+    func readerLeavesGitContextEmpty() throws {
         let fixture = try OpenCodeFixture()
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("oc-git-\(UUID().uuidString)").path
-        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        try fixture.addSession(id: "ses_repo", directory: dir, updated: Self.nowMs - Self.minute)
-        try fixture.addSession(id: "ses_nodir", directory: "", updated: Self.nowMs - 2 * Self.minute)
-        var looked: [String] = []
-        let cache = GitContextCache { directory in
-            looked.append(directory)
-            return GitContext(repoName: "assistant", branch: "main")
-        }
-        let reader = OpenCodeSessionReader(databaseURL: fixture.databaseURL, gitContextCache: cache)
-        let sessions = try #require(reader.sessions(now: Self.now))
-        let repo = try #require(sessions.first { $0.id == "ses_repo" })
-        #expect(repo.gitRepoName == "assistant")
-        #expect(repo.gitBranch == "main")
-        // A session with no folder falls back to "OpenCode": no git, no repo.
-        let noDir = try #require(sessions.first { $0.id == "ses_nodir" })
-        #expect(noDir.directory == "OpenCode")
-        #expect(noDir.gitRepoName == nil)
-        #expect(looked == [dir])
-    }
-
-    @Test("without a git cache the reader leaves repo and branch empty")
-    func readerWithoutGitCache() throws {
-        let fixture = try OpenCodeFixture()
-        try fixture.addSession(id: "ses_a", updated: Self.nowMs - Self.minute)
+        try fixture.addSession(id: "ses_a", directory: NSTemporaryDirectory(), updated: Self.nowMs - Self.minute)
         let session = try #require(read(fixture)?.first)
         #expect(session.gitRepoName == nil)
         #expect(session.gitBranch == nil)
     }
 
-    @Test("sync stores the repo and branch, and updates them in place")
+    @Test("sync stores the repo and branch, and updates the branch in place")
     func syncStoresGitContext() throws {
         let db = try SeshctlDatabase.temporary()
         var session = polled("ses_a", updated: 9_990)
@@ -411,5 +387,34 @@ struct OpenCodeTests {
         row = try #require(try rows(db).first)
         #expect(row.gitBranch == "feature")
         #expect(try sync(db, [session], now: 10_000) == 0)
+    }
+
+    @Test("an existing row without a repo gets one on the next sync (upgrade path)")
+    func syncFillsRepoOnExistingRow() throws {
+        let db = try SeshctlDatabase.temporary()
+        try sync(db, [polled("ses_a", updated: 9_990)], now: 10_000)
+        let id = try #require(try rows(db).first?.id)
+        #expect(try rows(db).first?.gitRepoName == nil)
+        var session = polled("ses_a", updated: 9_990)
+        session.gitRepoName = "assistant"
+        session.gitBranch = "main"
+        #expect(try sync(db, [session], now: 10_000) == 1)
+        let row = try #require(try rows(db).first)
+        #expect(row.id == id)
+        #expect(row.gitRepoName == "assistant")
+        #expect(row.gitBranch == "main")
+    }
+
+    @Test("a sync without a repo keeps the row's last known repo and branch")
+    func syncKeepsLastKnownRepo() throws {
+        let db = try SeshctlDatabase.temporary()
+        var session = polled("ses_a", updated: 9_990)
+        session.gitRepoName = "assistant"
+        session.gitBranch = "main"
+        try sync(db, [session], now: 10_000)
+        #expect(try sync(db, [polled("ses_a", updated: 9_990)], now: 10_000) == 0)
+        let row = try #require(try rows(db).first)
+        #expect(row.gitRepoName == "assistant")
+        #expect(row.gitBranch == "main")
     }
 }
