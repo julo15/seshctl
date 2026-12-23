@@ -337,7 +337,9 @@ public enum TerminalController {
         }
 
         var parts = [binary]
-        if let args = session.launchArgs, !args.isEmpty {
+        // An app-server's args start the server, and `resume` isn't valid after them.
+        if let args = session.launchArgs, !args.isEmpty,
+           !CodexAppServer.matches(tool: session.tool, launchArgs: args) {
             let sanitized = stripUnshellableFlags(args)
             if !sanitized.isEmpty {
                 parts.append(sanitized)

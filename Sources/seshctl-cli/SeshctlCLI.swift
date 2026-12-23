@@ -85,7 +85,7 @@ struct Start: ParsableCommand {
             }
 
             // Capture launch args from the process (or use override)
-            let capturedArgs = launchArgs ?? captureLaunchArgs(pid: pid)
+            let capturedArgs = launchArgs ?? ProcessLaunchArgs.read(pid: pid)
 
             // Detect git context
             let gitContext = GitContext.detect(directory: dir)
@@ -104,7 +104,8 @@ struct Start: ParsableCommand {
                 gitRepoName: gitContext.repoName, gitBranch: gitContext.branch,
                 launchArgs: capturedArgs,
                 launchDirectory: dir,
-                hostWorkspaceFolder: hostWorkspaceFolder
+                hostWorkspaceFolder: hostWorkspaceFolder,
+                sharedProcess: CodexAppServer.matches(tool: tool, launchArgs: capturedArgs)
             )
             print(session.id)
         } else if let conversationId {
@@ -128,67 +129,43 @@ struct Start: ParsableCommand {
             print(session.id)
         }
     }
+}
 
-    private func detectHostApp(pid: pid_t) -> (bundleId: String?, name: String?) {
-        let processInfo = RealProcessInfoProvider()
-        var currentPid = pid
-        for _ in 0..<10 {
-            let parentPid = pid_t(processInfo.parentPid(of: Int(currentPid)))
+/// The GUI app hosting `pid`, found by walking up the process tree.
+private func detectHostApp(pid: pid_t) -> (bundleId: String?, name: String?) {
+    let processInfo = RealProcessInfoProvider()
+    var currentPid = pid
+    for _ in 0..<10 {
+        let parentPid = pid_t(processInfo.parentPid(of: Int(currentPid)))
 
-            // Try to find app by checking running apps
-            for app in NSWorkspace.shared.runningApplications {
-                if app.processIdentifier == currentPid && app.activationPolicy == .regular {
-                    return (app.bundleIdentifier, app.localizedName)
-                }
+        // Try to find app by checking running apps
+        for app in NSWorkspace.shared.runningApplications {
+            if app.processIdentifier == currentPid && app.activationPolicy == .regular {
+                return (app.bundleIdentifier, app.localizedName)
             }
-
-            if parentPid <= 1 || parentPid == currentPid { break }
-            currentPid = parentPid
         }
 
-        // Fallback: PID walk failed (e.g. Ghostty spawns shells via login(1) which
-        // runs as root, making proc_pidinfo unable to read its parent PID).
-        // First check TERM_PROGRAM env var (set by many terminals), then frontmost app.
-        if let app = TerminalApp.from(environment: ProcessInfo.processInfo.environment) {
-            let name = NSWorkspace.shared.runningApplications
-                .first { $0.bundleIdentifier == app.bundleId }?.localizedName ?? app.displayName
-            return (app.bundleId, name)
-        }
-        let knownBundleIds = Set(TerminalApp.allBundleIds)
-        if let frontApp = NSWorkspace.shared.frontmostApplication,
-           frontApp.activationPolicy == .regular,
-           let bid = frontApp.bundleIdentifier,
-           knownBundleIds.contains(bid) {
-            return (bid, frontApp.localizedName)
-        }
-
-        return (nil, nil)
+        if parentPid <= 1 || parentPid == currentPid { break }
+        currentPid = parentPid
     }
 
-    private func captureLaunchArgs(pid: Int) -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/ps")
-        process.arguments = ["-p", "\(pid)", "-o", "args="]
-        process.standardError = FileHandle.nullDevice
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        do {
-            try process.run()
-            process.waitUntilExit()
-        } catch {
-            return nil
-        }
-        guard process.terminationStatus == 0 else { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        guard let output = String(data: data, encoding: .utf8) else { return nil }
-        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        // Strip binary name (first component)
-        let components = trimmed.split(separator: " ", maxSplits: 1)
-        guard components.count > 1 else { return nil }
-        let args = String(components[1]).trimmingCharacters(in: .whitespacesAndNewlines)
-        return args.isEmpty ? nil : args
+    // Fallback: PID walk failed (e.g. Ghostty spawns shells via login(1) which
+    // runs as root, making proc_pidinfo unable to read its parent PID).
+    // First check TERM_PROGRAM env var (set by many terminals), then frontmost app.
+    if let app = TerminalApp.from(environment: ProcessInfo.processInfo.environment) {
+        let name = NSWorkspace.shared.runningApplications
+            .first { $0.bundleIdentifier == app.bundleId }?.localizedName ?? app.displayName
+        return (app.bundleId, name)
     }
+    let knownBundleIds = Set(TerminalApp.allBundleIds)
+    if let frontApp = NSWorkspace.shared.frontmostApplication,
+       frontApp.activationPolicy == .regular,
+       let bid = frontApp.bundleIdentifier,
+       knownBundleIds.contains(bid) {
+        return (bid, frontApp.localizedName)
+    }
+
+    return (nil, nil)
 }
 
 // MARK: - Update
@@ -231,21 +208,18 @@ struct Update: ParsableCommand {
     @Flag(name: .long, help: "Skip git context detection (faster for status-only updates).")
     var skipGit = false
 
+    @Flag(name: .long, help: "The event ends a turn. With --pid, update only the conversation's own row; never take over another conversation's or, in a shared process, create one.")
+    var turnEnded = false
+
     func run() throws {
         try Self.validateMatchers(pid: pid, conversationId: conversationId)
 
         let db = try openDatabase()
 
         if let pid {
-            var gitRepoName: String?
-            var gitBranch: String?
-            if !skipGit, let session = try db.findActiveSession(pid: pid, tool: tool) {
-                let gitContext = GitContext.detect(directory: dir ?? session.directory)
-                gitRepoName = gitContext.repoName
-                gitBranch = gitContext.branch
-            }
-
-            try db.updateSession(pid: pid, tool: tool, ask: ask, reply: reply, status: status, transcriptPath: transcriptPath, conversationId: conversationId, directory: dir, gitRepoName: gitRepoName, gitBranch: gitBranch, hostAppBundleId: hostAppBundleId, hostAppName: hostAppName)
+            // Only Codex shares a process, so other tools skip the `ps` call.
+            let launchArgs = tool == .codex ? ProcessLaunchArgs.read(pid: pid) : nil
+            try update(db, pid: pid, launchArgs: launchArgs, detectHostApp: detectHostApp)
         } else if let conversationId {
             var gitRepoName: String?
             var gitBranch: String?
@@ -257,6 +231,49 @@ struct Update: ParsableCommand {
 
             try db.updateSession(conversationId: conversationId, tool: tool, ask: ask, reply: reply, status: status, transcriptPath: transcriptPath, directory: dir, gitRepoName: gitRepoName, gitBranch: gitBranch, hostAppBundleId: hostAppBundleId, hostAppName: hostAppName)
         }
+    }
+
+    /// The pid-keyed update. `launchArgs` are the live process's.
+    func update(
+        _ db: SeshctlDatabase, pid: Int, launchArgs: String?,
+        detectHostApp: (pid_t) -> (bundleId: String?, name: String?)
+    ) throws {
+        let sharedProcess = CodexAppServer.matches(tool: tool, launchArgs: launchArgs)
+        // A finished turn belongs to its own conversation, never to whichever
+        // row the process has now.
+        let ownRowOnly = sharedProcess || turnEnded
+        let session = try db.findActiveSession(
+            pid: pid, tool: tool, conversationId: conversationId, sharedProcess: ownRowOnly)
+        if turnEnded, session == nil {
+            // The row was ended (`x`) mid-turn, or the process moved on to
+            // another conversation. The next prompt brings it back.
+            let processHasRow = try db.findActiveSession(pid: pid, tool: tool) != nil
+            if sharedProcess || processHasRow { return }
+        }
+
+        var gitRepoName: String?
+        var gitBranch: String?
+        if !skipGit, let directory = dir ?? session?.directory, session != nil || sharedProcess {
+            let gitContext = GitContext.detect(directory: directory)
+            gitRepoName = gitContext.repoName
+            gitBranch = gitContext.branch
+        }
+
+        // An app-server fires SessionStart once per loaded conversation, so a
+        // row that ended (`x`) comes back through here instead. Record what
+        // `start` would have, also on rows saved without it.
+        var bundleId = hostAppBundleId
+        var appName = hostAppName
+        if sharedProcess, session?.hostAppBundleId == nil, bundleId == nil {
+            (bundleId, appName) = detectHostApp(pid_t(pid))
+        }
+
+        try db.updateSession(
+            pid: pid, tool: tool, ask: ask, reply: reply, status: status,
+            transcriptPath: transcriptPath, conversationId: conversationId, directory: dir,
+            gitRepoName: gitRepoName, gitBranch: gitBranch,
+            hostAppBundleId: bundleId, hostAppName: appName,
+            launchArgs: launchArgs, sharedProcess: ownRowOnly)
     }
 
     static func validateMatchers(pid: Int?, conversationId: String?) throws {
