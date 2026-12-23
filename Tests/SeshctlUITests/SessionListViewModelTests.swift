@@ -430,8 +430,6 @@ struct SessionListViewModelTests {
         #expect(!vm.pendingKillRemovesRow)
     }
 
-    /// The Codex case: the recorded PID is gone (or a zombie), so SIGTERM
-    /// would do nothing and the row stayed active forever.
     // isProcessAlive is true here, so a regression would signal this PID.
     // It's above macOS's PID limit, so nothing could receive the signal.
     @Test("Killing a session in a shared Codex process ends only its row")
@@ -445,6 +443,7 @@ struct SessionListViewModelTests {
         }
         let vm = SessionListViewModel(database: db, enableGC: false)
         vm.isProcessAlive = { _ in true }
+        vm.processLaunchArgs = { _ in nil }  // leaves only the shared-PID check
         vm.refresh()
         let killed = try #require(vm.selectedSession)
 
@@ -456,6 +455,30 @@ struct SessionListViewModelTests {
         #expect(vm.sessions.filter(\.isActive).count == 1)
     }
 
+    // Rows saved before launch args were recorded have none, so the live
+    // process has to say it's shared. Only requests the kill: a regression
+    // must not signal anything.
+    @Test("A lone Codex row with no saved launch args is protected by its live process")
+    @MainActor
+    func requestKillAsksLiveProcess() throws {
+        let db = try SeshctlDatabase.temporary()
+        try db.startSession(
+            tool: .codex, directory: "/tmp/kill", pid: 9_999_999, conversationId: "conv-a")
+        let vm = SessionListViewModel(database: db, enableGC: false)
+        vm.isProcessAlive = { _ in true }
+        vm.refresh()
+
+        vm.processLaunchArgs = { _ in "app-server --analytics-default-enabled" }
+        vm.requestKill()
+        #expect(vm.pendingKillRemovesRow)
+
+        vm.processLaunchArgs = { _ in "--model gpt-5" }
+        vm.requestKill()
+        #expect(!vm.pendingKillRemovesRow)
+    }
+
+    /// The Codex case: the recorded PID is gone (or a zombie), so SIGTERM
+    /// would do nothing and the row stayed active forever.
     @Test("confirmKill on a dead process ends the row instead of signalling")
     @MainActor
     func confirmKillDeadProcessEndsRow() throws {

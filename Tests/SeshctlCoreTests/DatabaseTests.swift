@@ -207,6 +207,27 @@ struct DatabaseTests {
         #expect(try db.getSession(id: first.id)?.conversationId == "conv-a")
     }
 
+    @Test("A conversation's own row wins over one with no conversation id")
+    func ownRowBeatsUnclaimedRow() throws {
+        let db = try SeshctlDatabase.temporary()
+        let unclaimed = try db.updateSession(pid: 1234, tool: .codex, ask: "early")
+        let own = try db.startSession(
+            tool: .codex, directory: "/tmp", pid: 1234, conversationId: "conv-a",
+            sharedProcess: true)
+        #expect(own.id == unclaimed.id)
+
+        // Give the pid a second, unclaimed row.
+        let extra = try db.startSession(
+            tool: .codex, directory: "/tmp", pid: 1234, sharedProcess: true)
+        #expect(extra.id != own.id)
+
+        #expect(try db.startSession(
+            tool: .codex, directory: "/tmp", pid: 1234, conversationId: "conv-a",
+            sharedProcess: true).id == own.id)
+        #expect(try db.findActiveSession(
+            pid: 1234, tool: .codex, conversationId: "conv-a", sharedProcess: true)?.id == own.id)
+    }
+
     @Test("Update for a new conversation in an unshared process reuses the row")
     func unsharedProcessUpdateReusesRow() throws {
         let db = try SeshctlDatabase.temporary()
@@ -223,7 +244,12 @@ struct DatabaseTests {
         ("-c features.code_mode_host=true app-server --analytics-default-enabled", true),
         ("app-server --listen unix:// --managed-daemon", true),
         ("app-server", true),
+        ("--model app-server app-server", true),
         ("fix the app-server bug", false),
+        ("restart the app-server", false),
+        ("app-server is slow", false),
+        ("exec fix app-server", false),
+        ("-C app-server --model x", false),
         ("resume 01a29eea", false),
     ])
     func codexAppServerLaunchArgs(args: String, expected: Bool) {

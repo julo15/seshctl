@@ -1110,6 +1110,13 @@ struct BuildResumeCommandTests {
         )
     }
 
+    @Test("Codex app-server args are left out of the resume command")
+    func codexAppServerArgsDropped() {
+        let session = makeSession(
+            tool: .codex, launchArgs: "-c a=true app-server --analytics-default-enabled")
+        #expect(TerminalController.buildResumeCommand(session: session) == "codex resume abc-123")
+    }
+
     @Test("Claude with launchArgs and conversationId")
     func claudeWithArgs() {
         let session = makeSession(

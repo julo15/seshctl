@@ -636,6 +636,7 @@ public struct SeshctlDatabase: Sendable {
                 if let hostAppName, session.hostAppName == nil {
                     session.hostAppName = hostAppName
                 }
+                session.launchArgs = session.launchArgs ?? launchArgs
                 session.updatedAt = now
                 try session.update(db)
                 return session

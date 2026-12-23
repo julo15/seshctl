@@ -1717,6 +1717,8 @@ public final class SessionListViewModel: ObservableObject {
     /// Liveness check for the kill flow. Injectable so tests never depend on
     /// (or signal) real PIDs.
     var isProcessAlive: (Int) -> Bool = ProcessLiveness.isAlive
+    /// Injectable for the same reason.
+    var processLaunchArgs: (Int) -> String? = ProcessLaunchArgs.read
 
     public func requestKill() {
         // Cloud rows: silent no-op with a one-time toast flag flip.
@@ -1755,7 +1757,9 @@ public final class SessionListViewModel: ObservableObject {
     /// in the ChatGPT app, so killing it would take them all down.
     private func hasKillableProcess(_ session: Session) -> Bool {
         guard let pid = session.pid, isProcessAlive(pid) else { return false }
-        if CodexAppServer.matches(tool: session.tool, launchArgs: session.launchArgs) { return false }
+        // Ask the process itself: rows saved by older versions have no launch args.
+        if session.tool == .codex,
+           CodexAppServer.matches(tool: .codex, launchArgs: processLaunchArgs(pid)) { return false }
         return !sessions.contains {
             $0.id != session.id && $0.isActive && $0.tool == session.tool && $0.pid == pid
         }

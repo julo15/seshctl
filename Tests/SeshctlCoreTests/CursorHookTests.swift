@@ -5,118 +5,6 @@ import Testing
 
 // MARK: - Test helpers
 
-/// Walks up from this source file to find the repo root (the directory
-/// containing `Package.swift`). Tests use this to locate `hooks/cursor/*.sh`
-/// without making assumptions about where the test process's CWD is.
-private func repoRoot() -> URL {
-    var url = URL(fileURLWithPath: #file)
-    while url.path != "/" {
-        url = url.deletingLastPathComponent()
-        let candidate = url.appendingPathComponent("Package.swift")
-        if FileManager.default.fileExists(atPath: candidate.path) {
-            return url
-        }
-    }
-    fatalError("could not find Package.swift walking up from \(#file)")
-}
-
-/// `jq` is required by every Cursor hook script. macOS ships it at
-/// `/usr/bin/jq`. Tests gate on its presence with a precondition rather than
-/// silently passing — a missing `jq` would mean the hook scripts can't parse
-/// the payload and the test would be meaningless.
-private let jqPath = "/usr/bin/jq"
-
-private func requireJQ() {
-    precondition(FileManager.default.isExecutableFile(atPath: jqPath),
-                 "jq missing at \(jqPath); test cannot proceed")
-}
-
-/// Per-test scratch directory. Caller is responsible for cleaning it up via
-/// `cleanup(_:)` (typically in a `defer`).
-private func makeTempDir() throws -> URL {
-    let temp = URL(fileURLWithPath: NSTemporaryDirectory())
-        .appendingPathComponent("seshctl-cursor-hook-test-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
-    return temp
-}
-
-private func cleanup(_ temp: URL) {
-    try? FileManager.default.removeItem(at: temp)
-}
-
-/// Writes a bash stub `seshctl-cli` into `dir` that records each argv token
-/// on its own line in the file at `$SESHCTL_LOG`. One-arg-per-line keeps
-/// argv values with spaces intact when the test reads them back.
-private func writeSeshctlStub(in dir: URL) throws -> URL {
-    let stub = dir.appendingPathComponent("seshctl-cli")
-    let script = """
-    #!/bin/bash
-    for arg in "$@"; do
-      printf '%s\\n' "$arg" >> "$SESHCTL_LOG"
-    done
-    """
-    try Data(script.utf8).write(to: stub)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755],
-                                          ofItemAtPath: stub.path)
-    return stub
-}
-
-/// Runs the named Cursor hook script (e.g. `session-start.sh`) under bash
-/// with `payload` piped on stdin and `SESHCTL_LOG` pointing at a fresh log
-/// file inside `tempDir`. Returns the argv tokens recorded by the stub
-/// (one per line). `extraEnv` adds/overrides env vars (e.g. set or omit
-/// `CURSOR_PROJECT_DIR`). PATH is rebuilt to put the stub's dir first so
-/// `seshctl-cli` resolves to the stub, never a real install.
-private func runHook(
-    named scriptName: String,
-    payload: String,
-    tempDir: URL,
-    extraEnv: [String: String] = [:]
-) throws -> [String] {
-    let stubDir = tempDir.appendingPathComponent("bin")
-    try FileManager.default.createDirectory(at: stubDir, withIntermediateDirectories: true)
-    _ = try writeSeshctlStub(in: stubDir)
-
-    let logFile = tempDir.appendingPathComponent("argv.log")
-    // Pre-create the log so reads after an early-exit don't throw.
-    FileManager.default.createFile(atPath: logFile.path, contents: Data())
-
-    let hookScript = repoRoot()
-        .appendingPathComponent("hooks/cursor")
-        .appendingPathComponent(scriptName)
-
-    let proc = Process()
-    proc.executableURL = URL(fileURLWithPath: "/bin/bash")
-    proc.arguments = [hookScript.path]
-
-    var env: [String: String] = [
-        "PATH": "\(stubDir.path):/usr/bin:/bin",
-        "SESHCTL_LOG": logFile.path,
-    ]
-    for (k, v) in extraEnv {
-        env[k] = v
-    }
-    proc.environment = env
-
-    let inPipe = Pipe()
-    proc.standardInput = inPipe
-    proc.standardOutput = Pipe()
-    proc.standardError = Pipe()
-
-    try proc.run()
-    inPipe.fileHandleForWriting.write(Data(payload.utf8))
-    try inPipe.fileHandleForWriting.close()
-    proc.waitUntilExit()
-
-    let data = try Data(contentsOf: logFile)
-    guard let text = String(data: data, encoding: .utf8) else { return [] }
-    // Trailing newline from `printf '%s\n'` produces an empty final element;
-    // drop it so callers see only real argv tokens.
-    return text.split(separator: "\n", omittingEmptySubsequences: false)
-        .map(String.init)
-        .filter { !$0.isEmpty }
-}
-
 /// Asserts every token in `expected` appears as its own element in `argv`.
 /// Uses contains rather than exact-equality so cosmetic re-ordering of flags
 /// in a hook script doesn't churn the tests.
@@ -186,12 +74,12 @@ struct CursorHookTests {
     /// on conversation-id is the only safe option).
     @Test("session-start.sh emits expected argv and does NOT pass --pid")
     func sessionStartProducesExpectedArgs() throws {
-        requireJQ()
-        let temp = try makeTempDir()
-        defer { cleanup(temp) }
+        HookTestSupport.requireJQ()
+        let temp = try HookTestSupport.makeTempDir()
+        defer { HookTestSupport.cleanup(temp) }
 
-        let argv = try runHook(
-            named: "session-start.sh",
+        let argv = try HookTestSupport.runHook(
+            in: "cursor", named: "session-start.sh",
             payload: sessionStartPayload,
             tempDir: temp
         )
@@ -223,12 +111,12 @@ struct CursorHookTests {
     /// fully focusable even when sessionStart was missed.
     @Test("user-prompt.sh emits expected argv (update --status working --ask)")
     func beforeSubmitPromptProducesExpectedArgs() throws {
-        requireJQ()
-        let temp = try makeTempDir()
-        defer { cleanup(temp) }
+        HookTestSupport.requireJQ()
+        let temp = try HookTestSupport.makeTempDir()
+        defer { HookTestSupport.cleanup(temp) }
 
-        let argv = try runHook(
-            named: "user-prompt.sh",
+        let argv = try HookTestSupport.runHook(
+            in: "cursor", named: "user-prompt.sh",
             payload: beforeSubmitPromptPayload,
             tempDir: temp
         )
@@ -254,12 +142,12 @@ struct CursorHookTests {
     /// would fail loudly.
     @Test("after-agent-response.sh emits expected argv (--reply + --transcript-path)")
     func afterAgentResponseProducesExpectedArgs() throws {
-        requireJQ()
-        let temp = try makeTempDir()
-        defer { cleanup(temp) }
+        HookTestSupport.requireJQ()
+        let temp = try HookTestSupport.makeTempDir()
+        defer { HookTestSupport.cleanup(temp) }
 
-        let argv = try runHook(
-            named: "after-agent-response.sh",
+        let argv = try HookTestSupport.runHook(
+            in: "cursor", named: "after-agent-response.sh",
             payload: afterAgentResponsePayload,
             tempDir: temp
         )
@@ -287,12 +175,12 @@ struct CursorHookTests {
     /// just status and the host-app identity for focus.
     @Test("stop.sh emits expected argv (update --status idle)")
     func stopProducesExpectedArgs() throws {
-        requireJQ()
-        let temp = try makeTempDir()
-        defer { cleanup(temp) }
+        HookTestSupport.requireJQ()
+        let temp = try HookTestSupport.makeTempDir()
+        defer { HookTestSupport.cleanup(temp) }
 
-        let argv = try runHook(
-            named: "stop.sh",
+        let argv = try HookTestSupport.runHook(
+            in: "cursor", named: "stop.sh",
             payload: stopPayload,
             tempDir: temp
         )
@@ -320,12 +208,12 @@ struct CursorHookTests {
     /// to `completed`.
     @Test("session-end.sh maps reason=user_close → status=completed")
     func sessionEndUserCloseMapsToCompleted() throws {
-        requireJQ()
-        let temp = try makeTempDir()
-        defer { cleanup(temp) }
+        HookTestSupport.requireJQ()
+        let temp = try HookTestSupport.makeTempDir()
+        defer { HookTestSupport.cleanup(temp) }
 
-        let argv = try runHook(
-            named: "session-end.sh",
+        let argv = try HookTestSupport.runHook(
+            in: "cursor", named: "session-end.sh",
             payload: sessionEndUserClosePayload,
             tempDir: temp
         )
@@ -345,16 +233,16 @@ struct CursorHookTests {
     /// `canceled` — the only path that produces a non-completed final state.
     @Test("session-end.sh maps reason=aborted → status=canceled")
     func sessionEndAbortedMapsToCanceled() throws {
-        requireJQ()
-        let temp = try makeTempDir()
-        defer { cleanup(temp) }
+        HookTestSupport.requireJQ()
+        let temp = try HookTestSupport.makeTempDir()
+        defer { HookTestSupport.cleanup(temp) }
 
         let payload = #"""
         {"conversation_id":"abc-aborted","session_id":"abc-aborted","reason":"aborted","hook_event_name":"sessionEnd","cursor_version":"3.3.30","workspace_roots":["/Users/julianlo/Documents/me/recall"]}
         """#
 
-        let argv = try runHook(
-            named: "session-end.sh",
+        let argv = try HookTestSupport.runHook(
+            in: "cursor", named: "session-end.sh",
             payload: payload,
             tempDir: temp
         )
@@ -366,16 +254,16 @@ struct CursorHookTests {
     /// `reason=error` (agent crashed) also maps to `canceled`.
     @Test("session-end.sh maps reason=error → status=canceled")
     func sessionEndErrorMapsToCanceled() throws {
-        requireJQ()
-        let temp = try makeTempDir()
-        defer { cleanup(temp) }
+        HookTestSupport.requireJQ()
+        let temp = try HookTestSupport.makeTempDir()
+        defer { HookTestSupport.cleanup(temp) }
 
         let payload = #"""
         {"conversation_id":"abc-error","session_id":"abc-error","reason":"error","hook_event_name":"sessionEnd","cursor_version":"3.3.30","workspace_roots":["/Users/julianlo/Documents/me/recall"]}
         """#
 
-        let argv = try runHook(
-            named: "session-end.sh",
+        let argv = try HookTestSupport.runHook(
+            in: "cursor", named: "session-end.sh",
             payload: payload,
             tempDir: temp
         )
@@ -390,16 +278,16 @@ struct CursorHookTests {
     /// marking sessions canceled on benign future enum additions).
     @Test("session-end.sh maps unknown reason → status=completed (wildcard fallback)")
     func sessionEndUnknownReasonMapsToCompleted() throws {
-        requireJQ()
-        let temp = try makeTempDir()
-        defer { cleanup(temp) }
+        HookTestSupport.requireJQ()
+        let temp = try HookTestSupport.makeTempDir()
+        defer { HookTestSupport.cleanup(temp) }
 
         let payload = #"""
         {"conversation_id":"abc-weird","session_id":"abc-weird","reason":"weird_unknown_value","hook_event_name":"sessionEnd","cursor_version":"3.3.30","workspace_roots":["/Users/julianlo/Documents/me/recall"]}
         """#
 
-        let argv = try runHook(
-            named: "session-end.sh",
+        let argv = try HookTestSupport.runHook(
+            in: "cursor", named: "session-end.sh",
             payload: payload,
             tempDir: temp
         )
@@ -415,16 +303,16 @@ struct CursorHookTests {
     /// the local session list. We confirm no argv was recorded at all.
     @Test("Background-agent payloads short-circuit before calling seshctl-cli")
     func backgroundAgentSkipsEarlyExit() throws {
-        requireJQ()
-        let temp = try makeTempDir()
-        defer { cleanup(temp) }
+        HookTestSupport.requireJQ()
+        let temp = try HookTestSupport.makeTempDir()
+        defer { HookTestSupport.cleanup(temp) }
 
         let payload = #"""
         {"conversation_id":"9b0a3589-c574-49d6-a335-ecbb3516db1d","generation_id":"86f318c9-c1ae-48aa-82d0-8c7389287a0a","model":"default","composer_mode":"agent","prompt":"hello","is_background_agent":true,"session_id":"9b0a3589-c574-49d6-a335-ecbb3516db1d","hook_event_name":"beforeSubmitPrompt","cursor_version":"3.3.30","workspace_roots":["/Users/julianlo/Documents/me/recall"]}
         """#
 
-        let argv = try runHook(
-            named: "user-prompt.sh",
+        let argv = try HookTestSupport.runHook(
+            in: "cursor", named: "user-prompt.sh",
             payload: payload,
             tempDir: temp
         )
@@ -439,9 +327,9 @@ struct CursorHookTests {
     /// Pins the (C3) early-exit added in the fixes.
     @Test("Empty workspace + unset CURSOR_PROJECT_DIR short-circuits update hooks")
     func emptyWorkspaceSkipsEarlyExit() throws {
-        requireJQ()
-        let temp = try makeTempDir()
-        defer { cleanup(temp) }
+        HookTestSupport.requireJQ()
+        let temp = try HookTestSupport.makeTempDir()
+        defer { HookTestSupport.cleanup(temp) }
 
         let payload = #"""
         {"conversation_id":"9b0a3589-c574-49d6-a335-ecbb3516db1d","prompt":"hello","session_id":"9b0a3589-c574-49d6-a335-ecbb3516db1d","hook_event_name":"beforeSubmitPrompt","cursor_version":"3.3.30","workspace_roots":[]}
@@ -450,8 +338,8 @@ struct CursorHookTests {
         // Deliberately omit CURSOR_PROJECT_DIR from extraEnv so the hook sees
         // it as unset. The child process's environment is the explicit dict
         // we pass — no inheritance from the parent test process.
-        let argv = try runHook(
-            named: "user-prompt.sh",
+        let argv = try HookTestSupport.runHook(
+            in: "cursor", named: "user-prompt.sh",
             payload: payload,
             tempDir: temp
         )
@@ -466,17 +354,17 @@ struct CursorHookTests {
     /// when BOTH sources of workspace are missing.
     @Test("Empty workspace + CURSOR_PROJECT_DIR set uses env var as --dir")
     func cursorProjectDirFallbackUsed() throws {
-        requireJQ()
-        let temp = try makeTempDir()
-        defer { cleanup(temp) }
+        HookTestSupport.requireJQ()
+        let temp = try HookTestSupport.makeTempDir()
+        defer { HookTestSupport.cleanup(temp) }
 
         let payload = #"""
         {"conversation_id":"9b0a3589-c574-49d6-a335-ecbb3516db1d","prompt":"hello","session_id":"9b0a3589-c574-49d6-a335-ecbb3516db1d","hook_event_name":"beforeSubmitPrompt","cursor_version":"3.3.30","workspace_roots":[]}
         """#
 
         let fallbackDir = "/some/fallback/path"
-        let argv = try runHook(
-            named: "user-prompt.sh",
+        let argv = try HookTestSupport.runHook(
+            in: "cursor", named: "user-prompt.sh",
             payload: payload,
             tempDir: temp,
             extraEnv: ["CURSOR_PROJECT_DIR": fallbackDir]

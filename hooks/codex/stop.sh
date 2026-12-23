@@ -13,7 +13,7 @@ TRANSCRIPT_PATH=$(echo "$PAYLOAD" | jq -r '.transcript_path // empty')
 # as real sessions; they aren't sessions the user can see or reopen.
 [ -n "$TRANSCRIPT_PATH" ] || exit 0
 
-ARGS=(--pid "$PPID" --tool codex --status idle)
+ARGS=(--pid "$PPID" --tool codex --status idle --turn-ended)
 # One Codex process can run several conversations, so say which one finished.
 if [ -n "$SESSION_ID" ]; then
   ARGS+=(--conversation-id "$SESSION_ID")

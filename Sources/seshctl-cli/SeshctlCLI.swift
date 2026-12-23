@@ -85,7 +85,7 @@ struct Start: ParsableCommand {
             }
 
             // Capture launch args from the process (or use override)
-            let capturedArgs = launchArgs ?? captureLaunchArgs(pid: pid)
+            let capturedArgs = launchArgs ?? ProcessLaunchArgs.read(pid: pid)
 
             // Detect git context
             let gitContext = GitContext.detect(directory: dir)
@@ -168,32 +168,6 @@ private func detectHostApp(pid: pid_t) -> (bundleId: String?, name: String?) {
     return (nil, nil)
 }
 
-/// The process's arguments, without the binary name.
-private func captureLaunchArgs(pid: Int) -> String? {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/ps")
-    process.arguments = ["-p", "\(pid)", "-o", "args="]
-    process.standardError = FileHandle.nullDevice
-    let pipe = Pipe()
-    process.standardOutput = pipe
-    do {
-        try process.run()
-        process.waitUntilExit()
-    } catch {
-        return nil
-    }
-    guard process.terminationStatus == 0 else { return nil }
-    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-    guard let output = String(data: data, encoding: .utf8) else { return nil }
-    let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return nil }
-    // Strip binary name (first component)
-    let components = trimmed.split(separator: " ", maxSplits: 1)
-    guard components.count > 1 else { return nil }
-    let args = String(components[1]).trimmingCharacters(in: .whitespacesAndNewlines)
-    return args.isEmpty ? nil : args
-}
-
 // MARK: - Update
 
 struct Update: ParsableCommand {
@@ -234,6 +208,9 @@ struct Update: ParsableCommand {
     @Flag(name: .long, help: "Skip git context detection (faster for status-only updates).")
     var skipGit = false
 
+    @Flag(name: .long, help: "The event ends a turn. With --pid, update only the conversation's own row; never take over another conversation's or, in a shared process, create one.")
+    var turnEnded = false
+
     func run() throws {
         try Self.validateMatchers(pid: pid, conversationId: conversationId)
 
@@ -241,28 +218,8 @@ struct Update: ParsableCommand {
 
         if let pid {
             // Only Codex shares a process, so other tools skip the `ps` call.
-            let launchArgs = tool == .codex ? captureLaunchArgs(pid: pid) : nil
-            let sharedProcess = CodexAppServer.matches(tool: tool, launchArgs: launchArgs)
-            let session = try db.findActiveSession(
-                pid: pid, tool: tool, conversationId: conversationId, sharedProcess: sharedProcess)
-            var gitRepoName: String?
-            var gitBranch: String?
-            if !skipGit, let directory = dir ?? session?.directory, session != nil || sharedProcess {
-                let gitContext = GitContext.detect(directory: directory)
-                gitRepoName = gitContext.repoName
-                gitBranch = gitContext.branch
-            }
-
-            // An app-server fires SessionStart once per loaded conversation,
-            // so a row that ended (`x`) comes back through here instead.
-            // Record what `start` would have.
-            var bundleId = hostAppBundleId
-            var appName = hostAppName
-            if sharedProcess, session == nil, bundleId == nil {
-                (bundleId, appName) = detectHostApp(pid: Int32(pid))
-            }
-
-            try db.updateSession(pid: pid, tool: tool, ask: ask, reply: reply, status: status, transcriptPath: transcriptPath, conversationId: conversationId, directory: dir, gitRepoName: gitRepoName, gitBranch: gitBranch, hostAppBundleId: bundleId, hostAppName: appName, launchArgs: launchArgs, sharedProcess: sharedProcess)
+            let launchArgs = tool == .codex ? ProcessLaunchArgs.read(pid: pid) : nil
+            try update(db, pid: pid, launchArgs: launchArgs, detectHostApp: detectHostApp)
         } else if let conversationId {
             var gitRepoName: String?
             var gitBranch: String?
@@ -274,6 +231,49 @@ struct Update: ParsableCommand {
 
             try db.updateSession(conversationId: conversationId, tool: tool, ask: ask, reply: reply, status: status, transcriptPath: transcriptPath, directory: dir, gitRepoName: gitRepoName, gitBranch: gitBranch, hostAppBundleId: hostAppBundleId, hostAppName: hostAppName)
         }
+    }
+
+    /// The pid-keyed update. `launchArgs` are the live process's.
+    func update(
+        _ db: SeshctlDatabase, pid: Int, launchArgs: String?,
+        detectHostApp: (pid_t) -> (bundleId: String?, name: String?)
+    ) throws {
+        let sharedProcess = CodexAppServer.matches(tool: tool, launchArgs: launchArgs)
+        // A finished turn belongs to its own conversation, never to whichever
+        // row the process has now.
+        let ownRowOnly = sharedProcess || turnEnded
+        let session = try db.findActiveSession(
+            pid: pid, tool: tool, conversationId: conversationId, sharedProcess: ownRowOnly)
+        if turnEnded, session == nil {
+            // The row was ended (`x`) mid-turn, or the process moved on to
+            // another conversation. The next prompt brings it back.
+            let processHasRow = try db.findActiveSession(pid: pid, tool: tool) != nil
+            if sharedProcess || processHasRow { return }
+        }
+
+        var gitRepoName: String?
+        var gitBranch: String?
+        if !skipGit, let directory = dir ?? session?.directory, session != nil || sharedProcess {
+            let gitContext = GitContext.detect(directory: directory)
+            gitRepoName = gitContext.repoName
+            gitBranch = gitContext.branch
+        }
+
+        // An app-server fires SessionStart once per loaded conversation, so a
+        // row that ended (`x`) comes back through here instead. Record what
+        // `start` would have, also on rows saved without it.
+        var bundleId = hostAppBundleId
+        var appName = hostAppName
+        if sharedProcess, session?.hostAppBundleId == nil, bundleId == nil {
+            (bundleId, appName) = detectHostApp(pid_t(pid))
+        }
+
+        try db.updateSession(
+            pid: pid, tool: tool, ask: ask, reply: reply, status: status,
+            transcriptPath: transcriptPath, conversationId: conversationId, directory: dir,
+            gitRepoName: gitRepoName, gitBranch: gitBranch,
+            hostAppBundleId: bundleId, hostAppName: appName,
+            launchArgs: launchArgs, sharedProcess: ownRowOnly)
     }
 
     static func validateMatchers(pid: Int?, conversationId: String?) throws {
