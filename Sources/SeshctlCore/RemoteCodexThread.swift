@@ -37,7 +37,7 @@ public struct RemoteCodexThread: Identifiable, Sendable, Equatable {
 }
 
 public struct RemoteCodexReader {
-    private let path: String
+    private let paths: [String]
 
     public init(home: URL = FileManager.default.homeDirectoryForCurrentUser,
                 codexHome: String? = ProcessInfo.processInfo.environment["CODEX_HOME"]) {
@@ -48,14 +48,14 @@ public struct RemoteCodexReader {
         } else {
             candidates = [".agents", ".codex"]
         }
-        let paths = candidates.map {
+        paths = candidates.map {
             URL(fileURLWithPath: $0, relativeTo: home).appendingPathComponent("sqlite/codex.db").path
         }
-        path = paths.first { FileManager.default.fileExists(atPath: $0) } ?? paths[0]
     }
 
     public func read(now: Date = Date()) throws -> [RemoteCodexThread] {
-        guard FileManager.default.fileExists(atPath: path) else { return [] }
+        // The desktop app can create its first catalog while Seshctl is running.
+        guard let path = paths.first(where: { FileManager.default.fileExists(atPath: $0) }) else { return [] }
         var config = Configuration()
         config.readonly = true
         config.busyMode = .immediateError

@@ -6,16 +6,11 @@ import Testing
 
 @MainActor
 struct RemoteCodexTests {
-    @Test func connectedMachineCatalog() throws {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let dir = home.appendingPathComponent(".agents/sqlite")
+    private func makeCatalog(in root: URL, thread: String, now: Date) throws -> DatabaseQueue {
+        let dir = root.appendingPathComponent("sqlite")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: home) }
-        let reader = RemoteCodexReader(home: home, codexHome: nil)
-        #expect(try reader.read().isEmpty)
         let catalog = try DatabaseQueue(path: dir.appendingPathComponent("codex.db").path)
         let thread = UUID().uuidString.lowercased()
-        let now = Date()
         try catalog.write { db in
             try db.execute(sql: """
                 CREATE TABLE local_thread_catalog_hosts(host_id TEXT, host_kind TEXT);
@@ -38,6 +33,39 @@ struct RemoteCodexTests {
                 INSERT INTO local_thread_catalog VALUES ('ssh:other','bad/path','bad',NULL,NULL,1,1,0,'cli');
                 """)
         }
+        return catalog
+    }
+
+    @Test func discoversFallbackCatalogAfterLaunch() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let reader = RemoteCodexReader(home: home, codexHome: nil)
+        #expect(try reader.read().isEmpty)
+        let id = UUID().uuidString
+        _ = try makeCatalog(in: home.appendingPathComponent(".codex"), thread: id, now: Date())
+        #expect(try reader.read().first?.url.lastPathComponent == id)
+    }
+
+    @Test func explicitCodexHomeTakesPrecedence() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        _ = try makeCatalog(in: home.appendingPathComponent(".agents"), thread: UUID().uuidString, now: Date())
+        let custom = home.appendingPathComponent("custom")
+        let reader = RemoteCodexReader(home: home, codexHome: custom.path)
+        #expect(try reader.read().isEmpty)
+        let id = UUID().uuidString
+        _ = try makeCatalog(in: custom, thread: id, now: Date())
+        #expect(try reader.read().first?.url.lastPathComponent == id)
+    }
+
+    @Test func connectedMachineCatalog() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let reader = RemoteCodexReader(home: home, codexHome: nil)
+        #expect(try reader.read().isEmpty)
+        let thread = UUID().uuidString.lowercased()
+        let now = Date()
+        let catalog = try makeCatalog(in: home.appendingPathComponent(".agents"), thread: thread, now: now)
         let threads = try reader.read(now: now)
         #expect(threads.count == 2)
         let first = try #require(threads.first)
