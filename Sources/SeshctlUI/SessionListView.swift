@@ -74,7 +74,7 @@ public struct SessionListView: View {
                 Text("\(viewModel.activeRows.count) active")
                     .font(.body)
                     .foregroundStyle(.secondary)
-                if connectionStore.hasClaudeConnection && viewModel.remoteSessionCount > 0 {
+                if viewModel.remoteSessionCount > 0 {
                     Text("·")
                         .font(.body)
                         .foregroundStyle(.tertiary)
@@ -86,7 +86,7 @@ public struct SessionListView: View {
                             .font(.body)
                             .foregroundStyle(.secondary)
                     }
-                    .help("Sessions currently active on claude.ai.")
+                    .help("Active Claude and Codex remote sessions.")
                 }
                 Button {
                     viewModel.showingHelp.toggle()
@@ -451,6 +451,12 @@ public struct SessionListView: View {
                 onOpenWeb: viewModel.bridgedLocalIds.contains(session.id)
                     ? onOpenWeb.map { handler in { handler(session) } }
                     : nil
+            )
+        case .remoteCodex(let thread):
+            RemoteSessionRow(
+                thread: thread, yesterdayStyle: .timeOfDay,
+                isSelected: isSelected, hostApp: hostAppResolver.codexDesktopApp(),
+                showAgentBadge: showAgentBadge
             )
         case .remote(let remote):
             RemoteClaudeCodeRowView(

@@ -212,6 +212,10 @@ Codex's event set is PreToolUse, PermissionRequest, PostToolUse, PreCompact, Pos
 
 **Quitting the ChatGPT app ends its rows** (the PID dies, so they're reaped as `stale`), and reopening the app fires no hook. A row returns on that conversation's next prompt; until then it's in the closed view (`c`).
 
+### Codex desktop Connections
+
+`RemoteCodexReader` reads `$CODEX_HOME/sqlite/codex.db` read-only (check `~/.agents` and `~/.codex` for GUI launches). Join `local_thread_catalog_hosts` by `host_id` and allow only `remote-control` and `ssh`. The same catalog contains local Codex threads and ordinary ChatGPT chats. Activity timestamps are Unix seconds. The desktop app owns synchronization, and the catalog has no authoritative remote process status. Keep these rows separate from hook-managed sessions and the Claude cache. The desktop link is `codex://threads/<uuid>?hostId=<host_id>`. Both the schema and route are internal to the desktop app.
+
 ## Open WebUI (polled, no hooks)
 
 Open WebUI chats come from the desktop app's own database, `~/Library/Application Support/open-webui/data/webui.db` (SQLite, WAL, verified on desktop 0.1.4 / server 0.13.5). Open WebUI has no hooks and no process per chat, so nothing goes through `seshctl-cli`. `SessionTool.openWebUI` (raw `openwebui`) and `SessionTool.openCode` are the tools whose rows seshctl writes itself.

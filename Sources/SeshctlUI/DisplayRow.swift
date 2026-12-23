@@ -10,10 +10,12 @@ import SeshctlCore
 public enum DisplayRow: Identifiable, Hashable, Sendable {
     case local(Session)
     case remote(RemoteClaudeCodeSession)
+    case remoteCodex(RemoteCodexThread)
 
     public var id: String {
         switch self {
         case .local(let s):  return s.id
+        case .remoteCodex(let t): return t.id
         case .remote(let r): return r.id
         }
     }
@@ -35,6 +37,7 @@ public enum DisplayRow: Identifiable, Hashable, Sendable {
         switch self {
         case .local(let s):
             return s.primaryName
+        case .remoteCodex(let t): return t.folder ?? ""
         case .remote(let r):
             return Self.repoShortName(from: r.repoUrl) ?? ""
         }
@@ -45,6 +48,7 @@ public enum DisplayRow: Identifiable, Hashable, Sendable {
     public var isRepo: Bool {
         switch self {
         case .local(let s):  return s.gitRepoName != nil
+        case .remoteCodex(let t): return t.folder != nil
         case .remote(let r): return r.repoUrl != nil
         }
     }
@@ -53,6 +57,7 @@ public enum DisplayRow: Identifiable, Hashable, Sendable {
     public var sortTimestamp: Date {
         switch self {
         case .local(let s):  return s.updatedAt
+        case .remoteCodex(let t): return t.updatedAt
         case .remote(let r): return r.lastEventAt
         }
     }
@@ -63,6 +68,7 @@ public enum DisplayRow: Identifiable, Hashable, Sendable {
     public var isActive: Bool {
         switch self {
         case .local(let s):  return s.isActive
+        case .remoteCodex(let t): return t.isRecent
         case .remote(let r): return r.connectionStatus == "connected"
         }
     }

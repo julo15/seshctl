@@ -264,6 +264,9 @@ public final class SessionListViewModel: ObservableObject {
         }
     }
 
+    private let remoteCodexReader: RemoteCodexReader?
+    @Published private var codexThreads: [RemoteCodexThread] = []
+
     /// Readers for the polled tools (Open WebUI, OpenCode), whose sessions
     /// `refresh()` mirrors into `sessions`. Empty by default, and in tests,
     /// so nothing reads a real database; the app passes a reader per tool.
@@ -276,8 +279,9 @@ public final class SessionListViewModel: ObservableObject {
     /// (polled tools have no transcript).
     private var polledById: [SessionTool: [String: PolledSession]] = [:]
 
-    public init(database: SeshctlDatabase, refreshInterval: TimeInterval = 2.0, enableGC: Bool = true, focusMemoryWindow: TimeInterval = 30, defaults: UserDefaults = .standard, projectsRoot: URL = TranscriptParser.defaultProjectsRoot, openWebUIReader: OpenWebUIChatReader? = nil, openCodeReader: OpenCodeSessionReader? = nil, gitContextCache: GitContextCache = GitContextCache()) {
+    public init(database: SeshctlDatabase, refreshInterval: TimeInterval = 2.0, enableGC: Bool = true, focusMemoryWindow: TimeInterval = 30, defaults: UserDefaults = .standard, projectsRoot: URL = TranscriptParser.defaultProjectsRoot, openWebUIReader: OpenWebUIChatReader? = nil, openCodeReader: OpenCodeSessionReader? = nil, remoteCodexReader: RemoteCodexReader? = nil, gitContextCache: GitContextCache = GitContextCache()) {
         self.database = database
+        self.remoteCodexReader = remoteCodexReader
         self.gitContextCache = gitContextCache
         let sources: [(any PolledSessionSource)?] = [openWebUIReader, openCodeReader]
         self.polledSources = sources.compactMap { $0 }
@@ -430,6 +434,10 @@ public final class SessionListViewModel: ObservableObject {
                 if latest != recentSessions { recentSessions = latest }
             }
             remoteSessions = try database.listRemoteClaudeCodeSessions()
+            // A busy desktop catalog must not interrupt refresh of other sources.
+            if let reader = remoteCodexReader, let threads = try? reader.read() {
+                codexThreads = threads
+            }
             var unread = Set(sessions.filter { session in
                 let actionable = session.status == .idle || session.status == .waiting || session.status == .completed || session.status == .canceled || session.status == .stale
                 guard actionable else { return false }
@@ -723,6 +731,17 @@ public final class SessionListViewModel: ObservableObject {
         return remoteSessions.filter { Self.matches(remote: $0, query: searchQuery) }
     }
 
+    private func codexRows(active: Bool) -> [DisplayRow] {
+        guard sourceFilter.includesRemote else { return [] }
+        let tokens = isSearching ? Self.searchTokens(searchQuery) : []
+        return codexThreads.compactMap { thread in
+            guard thread.isRecent == active else { return nil }
+            let fields = [thread.title, thread.folder ?? "", thread.branch ?? "", "codex"]
+            guard tokens.allSatisfy({ token in fields.contains { $0.lowercased().contains(token) } }) else { return nil }
+            return .remoteCodex(thread)
+        }
+    }
+
     /// Active rows: local `isActive == true` sessions plus remote sessions
     /// with `connection_status == "connected"`. Sorted by timestamp desc.
     /// Honors `sourceFilter` — hides either source entirely.
@@ -736,7 +755,7 @@ public final class SessionListViewModel: ObservableObject {
                 .filter { !bridgedRemoteIds.contains($0.id) }
                 .map { .remote($0) }
             : []
-        return sortedForDisplay(localActive + remoteActive)
+        return sortedForDisplay(localActive + remoteActive + codexRows(active: true))
     }
 
     /// Recent rows: local inactive sessions plus remote sessions not
@@ -751,7 +770,7 @@ public final class SessionListViewModel: ObservableObject {
                 .filter { !bridgedRemoteIds.contains($0.id) }
                 .map { .remote($0) }
             : []
-        return sortedForDisplay(localRecent + remoteRecent)
+        return sortedForDisplay(localRecent + remoteRecent + codexRows(active: false))
     }
 
     /// Sort rows newest-first — unless the panel is visible, in which case
@@ -793,6 +812,7 @@ public final class SessionListViewModel: ObservableObject {
     /// its relative order from when the panel opened.
     private func freezeOrder() {
         let all = sessions.map(DisplayRow.local) + remoteSessions.map(DisplayRow.remote)
+            + codexThreads.map(DisplayRow.remoteCodex)
         let byRecency = all.sorted { $0.sortTimestamp > $1.sortTimestamp }
         var order: [String: (rank: Int, wasActive: Bool)] = [:]
         for (index, row) in byRecency.enumerated() where order[row.id] == nil {
@@ -841,7 +861,7 @@ public final class SessionListViewModel: ObservableObject {
         // only the newest 50 `sessions`, so closed rows beyond them would
         // count as "unseen" and sort above newer ones. Closed rows don't
         // change under the user anyway, which is what freezing guards against.
-        return (local + remote).sorted { $0.sortTimestamp > $1.sortTimestamp }
+        return (local + remote + codexRows(active: false)).sorted { $0.sortTimestamp > $1.sortTimestamp }
     }
 
     public func toggleRecentsMode() {
@@ -890,7 +910,7 @@ public final class SessionListViewModel: ObservableObject {
     ///   with `.all`, an empty `filteredRows`/`recentRows` implies both
     ///   row sets are empty, which `.fullyEmpty` already caught.
     public var emptyState: EmptyStateKind? {
-        if sessions.isEmpty && remoteSessions.isEmpty {
+        if sessions.isEmpty && remoteSessions.isEmpty && codexThreads.isEmpty {
             return .fullyEmpty
         }
         if isSearching { return nil }
@@ -911,31 +931,21 @@ public final class SessionListViewModel: ObservableObject {
     /// agent kind (e.g. Claude + Gemini, or Claude + Codex). Drives the
     /// agent corner badge on each row: when only one agent kind is
     /// visible the badge is redundant and gets suppressed by the row
-    /// views. Remote rows always count as Claude (they live on
-    /// claude.ai), matching `AgentBadgeSpec.forRemote` — so a fleet of
-    /// local Claude + remote Claude rows collapses to one kind and
-    /// correctly suppresses the badge.
+    /// views. Each remote row counts toward its own agent kind.
     public var hasMultipleAgentTypes: Bool {
         var seen: Set<SessionTool> = []
         for row in orderedRows {
             switch row {
             case .local(let s): seen.insert(s.tool)
             case .remote:       seen.insert(.claude)
+            case .remoteCodex:  seen.insert(.codex)
             }
             if seen.count > 1 { return true }
         }
         return false
     }
 
-    /// Count of currently-open sessions with a claude.ai presence — i.e. cloud
-    /// exposure. Sum of (bridged local sessions that are active) + (remote
-    /// sessions that are connected and not bridged twins). Filter-agnostic: this
-    /// reflects actual cloud footprint, not what's visible after applying
-    /// `sourceFilter` or search.
-    /// The `$0.isActive` check in the bridged-local leg is defensive —
-    /// `BridgeMatcher.match` already emits only active-local pairs, but keeping
-    /// the check local means a future `BridgeMatcher` relaxation can't silently
-    /// inflate the count.
+    /// Active remote rows across all filters, counting each Claude bridge once.
     public var remoteSessionCount: Int {
         let activeBridgedLocals = sessions.filter {
             $0.isActive && bridgedLocalIds.contains($0.id)
@@ -943,7 +953,7 @@ public final class SessionListViewModel: ObservableObject {
         let connectedPureRemotes = remoteSessions.filter {
             $0.connectionStatus == "connected" && !bridgedRemoteIds.contains($0.id)
         }.count
-        return activeBridgedLocals + connectedPureRemotes
+        return activeBridgedLocals + connectedPureRemotes + codexThreads.filter(\.isRecent).count
     }
 
     /// The currently selected row, or nil if selection is out of range or
@@ -1039,7 +1049,7 @@ public final class SessionListViewModel: ObservableObject {
             return remote.webUrl
         case .local(let session):
             return bridgedRemote(for: session)?.webUrl
-        case nil:
+        case .remoteCodex, nil:
             return nil
         }
     }
@@ -1107,6 +1117,10 @@ public final class SessionListViewModel: ObservableObject {
 
         // Remote active rows, keyed on repo short name (fall back to cloud-no-repo).
         if sourceFilter.includesRemote {
+            for row in codexRows(active: true) {
+                let key = Key(name: row.isRepo ? row.groupingPrimaryName : Self.cloudNoRepoGroupName, isRepo: row.isRepo)
+                buckets[key, default: []].append(row)
+            }
             for remote in filteredRemoteSessions where remote.connectionStatus == "connected" {
                 if let short = DisplayRow.repoShortName(from: remote.repoUrl) {
                     let key = Key(name: short, isRepo: true)
@@ -1315,6 +1329,22 @@ public final class SessionListViewModel: ObservableObject {
     public func rememberFocusedRow(_ row: DisplayRow) {
         lastFocusedSessionId = row.id
         lastFocusedAt = Date()
+    }
+
+    /// Remote actions bypass the local Session callbacks in SessionAction.
+    public func prepareRemoteAction() -> SessionActionTarget? {
+        let target: SessionActionTarget
+        switch selectedRow {
+        case .remoteCodex(let thread):
+            target = .openRemoteCodex(thread)
+        case .remote(let remote):
+            markSelectedRowRead()
+            target = .openRemote(remote.webUrl)
+        case .local, nil:
+            return nil
+        }
+        rememberSelectedRow()
+        return target
     }
 
     /// Remember the currently selected row, whatever its type. Used by the
@@ -1634,7 +1664,7 @@ public final class SessionListViewModel: ObservableObject {
             } catch {
                 // DB write failed; leave unread state unchanged so next refresh re-syncs
             }
-        case .none:
+        case .remoteCodex, .none:
             break
         }
     }

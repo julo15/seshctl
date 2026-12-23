@@ -116,6 +116,12 @@ struct SessionTreeView: View {
                     ? onOpenWeb.map { handler in { handler(session) } }
                     : nil
             )
+        case .remoteCodex(let thread):
+            RemoteSessionRow(
+                thread: thread, yesterdayStyle: .relativeDay,
+                isSelected: isSelected, hostApp: hostAppResolver.codexDesktopApp(),
+                showAgentBadge: showAgentBadge
+            )
         case .remote(let remote):
             RemoteClaudeCodeRowView(
                 session: remote,

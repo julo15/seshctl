@@ -18,7 +18,7 @@ public struct HostAppInfo: Sendable {
 @MainActor
 public final class HostAppResolver: ObservableObject {
     private var cache: [String: HostAppInfo] = [:]  // keyed by session ID
-    private var claudeDesktopCache: HostAppInfo??
+    private var desktopCache: [String: HostAppInfo?] = [:]
 
     public init() {}
 
@@ -61,15 +61,19 @@ public final class HostAppResolver: ObservableObject {
     /// the icon and the action agree. Cached for the resolver's lifetime,
     /// like per-session lookups.
     public func claudeDesktopApp(environment: SystemEnvironment = TerminalController.environment) -> HostAppInfo? {
-        if let cached = claudeDesktopCache { return cached }
-        let info = environment.appBundleURL(forBundleId: ClaudeDesktopApp.bundleId).map { url in
-            HostAppInfo(
-                bundleId: ClaudeDesktopApp.bundleId,
-                name: "Claude",
-                icon: NSWorkspace.shared.icon(forFile: url.path)
-            )
+        desktopApp(bundleId: ClaudeDesktopApp.bundleId, name: "Claude", environment: environment)
+    }
+
+    func codexDesktopApp(environment: SystemEnvironment = TerminalController.environment) -> HostAppInfo? {
+        desktopApp(bundleId: RemoteCodexThread.desktopBundleId, name: "Codex", environment: environment)
+    }
+
+    private func desktopApp(bundleId: String, name: String, environment: SystemEnvironment) -> HostAppInfo? {
+        if let cached = desktopCache[bundleId] { return cached }
+        let info = environment.appBundleURL(forBundleId: bundleId).map { url in
+            HostAppInfo(bundleId: bundleId, name: name, icon: NSWorkspace.shared.icon(forFile: url.path))
         }
-        claudeDesktopCache = .some(info)
+        desktopCache[bundleId] = .some(info)
         return info
     }
 

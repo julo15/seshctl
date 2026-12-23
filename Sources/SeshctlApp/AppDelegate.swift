@@ -163,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await RecallService.warmTextIndex()
             }
 
-            let vm = SessionListViewModel(database: db, defaults: .standard, openWebUIReader: OpenWebUIChatReader(), openCodeReader: OpenCodeSessionReader())
+            let vm = SessionListViewModel(database: db, defaults: .standard, openWebUIReader: OpenWebUIChatReader(), openCodeReader: OpenCodeSessionReader(), remoteCodexReader: RemoteCodexReader())
             viewModel = vm
 
             // Claude Code (cloud) connection store. Cookies live in
@@ -770,19 +770,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func executeSessionAction(vm: SessionListViewModel) {
         let target: SessionActionTarget
-        if case .remote(let remote) = vm.selectedRow {
-            // Enter on a remote row opens its claude.ai URL and stamps a local
-            // read receipt. Mark-read goes through `markSelectedRowRead` (not
-            // the `SessionAction.execute` `markRead` closure, which is
-            // local-session-typed) so the unread pill clears immediately.
-            // FIXME: `SessionAction.execute` still has no row-type-agnostic
-            // mark-read closure, so remote rows must be marked read here
-            // rather than by `dispatch`.
-            vm.markSelectedRowRead()
-            // `.openRemote` never calls the local-typed `rememberFocused`
-            // closure, so remember the row here for a quick reopen.
-            vm.rememberSelectedRow()
-            target = .openRemote(remote.webUrl)
+        if let remoteTarget = vm.prepareRemoteAction() {
+            target = remoteTarget
         } else if let session = vm.selectedSession {
             target = session.isActive ? .activeSession(session) : .inactiveSession(session)
         } else if let result = vm.selectedRecallResult {
