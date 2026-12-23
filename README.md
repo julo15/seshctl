@@ -89,7 +89,7 @@ Add the other machine in the ChatGPT desktop app’s **Connections** settings. S
 
 - Press **r** to cycle to remote only. **Enter** opens the thread on its original host in the desktop app.
 - Threads with activity in the last hour appear in the main list. Press **c** for older threads or **/** to search titles, folders and branches across the latest 50 remote threads.
-- The small cloud beside the title or branch marks a remote thread. The catalog provides last activity but no live working or waiting status. Updates depend on the desktop app syncing the connection.
+- In compact mode a small cloud appears beside the title. In stacked and two-column layouts it appears beside the branch when one is available. The catalog provides last activity but no live working or waiting status. Updates depend on the desktop app syncing the connection.
 
 ## Claude remote sessions
 
@@ -143,7 +143,7 @@ Hooks can run outside the sandbox after you trust them.
   Continue without trusting (hooks won't run)
 ```
 
-Pick **Trust all and continue** (or review first). Until you do, Codex sessions won't appear in seshctl — everything else keeps working.
+Pick **Trust all and continue** (or review first). Until you do, local Codex sessions won’t appear in Seshctl. Remote threads sync independently through the desktop app.
 
 This re-fires whenever the hook scripts change, because Codex tracks them as *"Modified since last trusted"*. seshctl rewrites its scripts on every install, so expect the prompt again after a seshctl upgrade that touches them.
 
