@@ -10,7 +10,6 @@ struct RemoteCodexTests {
         let dir = root.appendingPathComponent("sqlite")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let catalog = try DatabaseQueue(path: dir.appendingPathComponent("codex.db").path)
-        let thread = UUID().uuidString.lowercased()
         try catalog.write { db in
             try db.execute(sql: """
                 CREATE TABLE local_thread_catalog_hosts(host_id TEXT, host_kind TEXT);
