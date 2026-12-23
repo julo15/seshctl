@@ -78,6 +78,21 @@ struct HostAppResolverClaudeDesktopTests {
         #expect(info.name == "Claude")
     }
 
+    @Test("Remote Codex uses the same desktop icon as local Codex, independently of Claude")
+    @MainActor
+    func codexDesktopIcon() throws {
+        let env = MockSystemEnvironment()
+        let resolver = HostAppResolver()
+        let id = RemoteCodexThread.desktopBundleId
+        env.appBundleURLs[id] = URL(fileURLWithPath: "/Applications/ChatGPT.app")
+        #expect(resolver.claudeDesktopApp(environment: env) == nil)
+        let info = try #require(resolver.codexDesktopApp(environment: env))
+        #expect(info.bundleId == id)
+        #expect(info.name == "Codex")
+        env.appBundleURLs = [:]
+        #expect(resolver.codexDesktopApp(environment: env)?.icon === info.icon)
+    }
+
     @Test("Caches the first lookup")
     @MainActor
     func cachesLookup() {

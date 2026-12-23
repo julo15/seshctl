@@ -39,6 +39,25 @@ struct SessionListViewModelDisplayRowTests {
         )
     }
 
+    @Test @MainActor
+    func prepareRemoteActionMarksClaudeRead() throws {
+        let (defaults, suite) = makeIsolatedDefaults(#function)
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let db = try SeshctlDatabase.temporary()
+        let vm = SessionListViewModel(database: db, enableGC: false, defaults: defaults)
+        #expect(vm.prepareRemoteAction() == nil)
+        let remote = makeRemote(id: "cse_test", title: "Example", unread: true)
+        try db.upsertRemoteClaudeCodeSessions([remote])
+        vm.refresh()
+        vm.resetSelection()
+        guard case .openRemote(let url) = vm.prepareRemoteAction() else {
+            Issue.record("Expected a Claude session link")
+            return
+        }
+        #expect(url == remote.webUrl)
+        #expect(!vm.unreadSessionIds.contains(remote.id))
+    }
+
     @Test("orderedRows merges local and remote by timestamp desc")
     @MainActor
     func orderedRowsMergesByTimestamp() throws {

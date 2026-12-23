@@ -83,6 +83,14 @@ With **Keep panel open** on, Seshctl appears in the Dock and in Cmd+Tab, and swi
 - **Ctrl+f / Ctrl+b** — full page down/up
 - **q** or **Esc** — back to list
 
+## Codex on connected machines
+
+Add the other machine in the ChatGPT desktop app’s **Connections** settings. Seshctl reads the desktop app’s local catalog automatically. No Seshctl installation on the other machine is required.
+
+- Press **r** to cycle to remote only. **Enter** opens the thread on its original host in the desktop app.
+- Threads with activity in the last hour appear in the main list. Press **c** for older threads or **/** to search titles, folders and branches across the latest 50 remote threads.
+- In compact mode a small cloud appears beside the title. In stacked and two-column layouts it appears beside the branch when one is available. The catalog provides last activity but no live working or waiting status. Updates depend on the desktop app syncing the connection.
+
 ## Claude remote sessions
 
 Seshctl can list Claude Code sessions hosted on claude.ai (Cowork) alongside local ones, and pair a local CLI with its claude.ai counterpart so Enter focuses the terminal. Connecting is a one-time manual flow:
@@ -115,7 +123,7 @@ Accounts with Google-only sign-in: add an email/password or passkey on claude.ai
 | Tool | Hooks | Transcript | Notes |
 |---|---|---|---|
 | Claude Code | Full | Full | Bridged claude.ai sessions show as a single row with a cloud glyph; **Enter** opens the terminal, **w** opens claude.ai (in the Claude desktop app when it's installed) |
-| Codex | Full | Full | Hooks stay inert until you approve them once — see [Codex hook trust](#codex-hook-trust) |
+| Codex | Full locally | Local only | [Connected machines](#codex-on-connected-machines) use the desktop catalog. Hooks stay inert until you approve them once — see [Codex hook trust](#codex-hook-trust) |
 | Cursor (1.7+) | Full | None | Workspace focus works out of the box; chat-thread focus needs the bundled companion extension (auto-installed from the in-app **Editor Integrations** window) |
 | Gemini | None | None | CLI-only tracking via `seshctl-cli start --tool gemini` |
 | Open WebUI (desktop app) | None (polled) | Search only | The 20 most recent chats from the last 14 days appear as rows, and every chat is found by History search. **Enter** opens the chat in the desktop app when the app registers `openwebui://` links. Older desktop builds can't be told to open a chat, so Enter opens it at `http://127.0.0.1:<port>/c/<id>` in your browser instead (sign in to the web UI there once). If the app isn't running, Enter launches it first and opens the chat once its server is up. Docker installs aren't supported: their database is inside the container |
@@ -135,7 +143,7 @@ Hooks can run outside the sandbox after you trust them.
   Continue without trusting (hooks won't run)
 ```
 
-Pick **Trust all and continue** (or review first). Until you do, Codex sessions won't appear in seshctl — everything else keeps working.
+Pick **Trust all and continue** (or review first). Until you do, local Codex sessions won’t appear in Seshctl. Remote threads sync independently through the desktop app.
 
 This re-fires whenever the hook scripts change, because Codex tracks them as *"Modified since last trusted"*. seshctl rewrites its scripts on every install, so expect the prompt again after a seshctl upgrade that touches them.
 

@@ -68,9 +68,6 @@ public struct RemoteClaudeCodeRowView: View {
     /// passes `.relativeDay`.
     public let yesterdayStyle: SessionAgeDisplay.YesterdayStyle
 
-    @AppStorage(AppearanceDefaults.repoAccentBarKey) private var repoAccentBarEnabled: Bool = AppearanceDefaults.repoAccentBarDefault
-    @AppStorage(AppearanceDefaults.rowLayoutKey) private var rowLayout: RowLayout = AppearanceDefaults.rowLayoutDefault
-
     public init(
         session: RemoteClaudeCodeSession,
         isSelected: Bool = false,
@@ -96,6 +93,44 @@ public struct RemoteClaudeCodeRowView: View {
     }
 
     public var body: some View {
+        RemoteSessionRow(
+            agent: .claude, repo: DisplayRow.repoShortName(from: session.repoUrl) ?? "",
+            senderDisplay: session.senderDisplay, branchDisplay: session.branchDisplay,
+            compactHeadline: session.compactHeadline, preview: session.previewContent(awaySummary: awaySummary),
+            lastEventAt: session.lastEventAt, yesterdayStyle: yesterdayStyle,
+            statusKind: .forRemote(workerStatus: session.workerStatus, connectionStatus: session.connectionStatus, isStale: isStale),
+            isSelected: isSelected, isUnread: isUnread, isStale: isStale,
+            showCloudAffordances: showCloudAffordances, hostApp: hostApp,
+            badge: showAgentBadge && hostApp == nil ? AgentBadgeSpec.forRemote(model: session.model) : nil,
+            awaySummary: awaySummary, modelPill: modelPill
+        )
+    }
+}
+
+/// Claude and Codex supply the data. Every layout and accessory is shared.
+struct RemoteSessionRow: View {
+    let agent: SessionTool
+    let repo: String
+    let senderDisplay: String
+    let branchDisplay: String?
+    let compactHeadline: String
+    let preview: PreviewContent
+    let lastEventAt: Date
+    let yesterdayStyle: SessionAgeDisplay.YesterdayStyle
+    let statusKind: StatusKind
+    let isSelected: Bool
+    let isUnread: Bool
+    let isStale: Bool
+    let showCloudAffordances: Bool
+    let hostApp: HostAppInfo?
+    let badge: AgentBadgeSpec?
+    let awaySummary: String?
+    let modelPill: ModelPill?
+
+    @AppStorage(AppearanceDefaults.repoAccentBarKey) private var repoAccentBarEnabled: Bool = AppearanceDefaults.repoAccentBarDefault
+    @AppStorage(AppearanceDefaults.rowLayoutKey) private var rowLayout: RowLayout = AppearanceDefaults.rowLayoutDefault
+
+    var body: some View {
         ResultRowLayout(
             status: { AnimatedStatusDot(kind: statusKind, age: ageDisplay.bucket) },
             ageDisplay: ageDisplay,
@@ -114,28 +149,20 @@ public struct RemoteClaudeCodeRowView: View {
             onDetail: nil,
             // The Claude app icon already says "Claude"; the badge only
             // marks the agent on the bare globe.
-            hostAppBadge: showAgentBadge && hostApp == nil ? AgentBadgeSpec.forRemote(model: session.model) : nil,
-            iconAccessibilityLabel: Session.accessibilityLabel(hostApp: hostApp, agent: .claude),
+            hostAppBadge: badge,
+            iconAccessibilityLabel: Session.accessibilityLabel(hostApp: hostApp, agent: agent),
             isUnread: isUnread,
             // Mirrors `SessionRowView`: compact puts the model beside the
             // headline and the repo label out here.
             modelPill: rowLayout == .compact ? nil : modelPill,
-            trailingLabel: rowLayout == .compact && session.compactHeadline != session.senderDisplay
-                ? (session.senderDisplay, compactLabelColor) : nil
+            trailingLabel: rowLayout == .compact && compactHeadline != senderDisplay
+                ? (senderDisplay, compactLabelColor) : nil
         )
         // Stale-row dimming lives at the row-opacity tier (R12a). Line-1
         // italic is reserved for R3's userPrompt/statusHint cases — which
         // remote rows never hit — so the body styling stays regular and
         // staleness reads through opacity instead.
         .opacity(isStale ? 0.6 : 1.0)
-    }
-
-    /// Repo short name extracted from `session.repoUrl`. Used as the
-    /// hash key for the accent color. Returns `""` when no short name can
-    /// be derived — the accent-color path falls through to its "no accent"
-    /// branch.
-    private var repo: String {
-        DisplayRow.repoShortName(from: session.repoUrl) ?? ""
     }
 
     /// Accent-bar color for the unread marker. Mirrors the local-row helper
@@ -151,15 +178,14 @@ public struct RemoteClaudeCodeRowView: View {
     }
 
     private var ageDisplay: SessionAgeDisplay {
-        SessionAgeDisplay(timestamp: session.lastEventAt, yesterdayStyle: yesterdayStyle)
+        SessionAgeDisplay(timestamp: lastEventAt, yesterdayStyle: yesterdayStyle)
     }
 
-    private var statusKind: StatusKind {
-        StatusKind.forRemote(
-            workerStatus: session.workerStatus,
-            connectionStatus: session.connectionStatus,
-            isStale: isStale
-        )
+    private var cloudMarker: some View {
+        Image(systemName: "cloud.fill")
+            .font(.footnote)
+            .foregroundStyle(.tertiary)
+            .help(agent == .codex ? "Runs on a connected machine" : "Runs on claude.ai only")
     }
 
     /// Branches between the row layouts. Mirrors the same setting on
@@ -182,7 +208,7 @@ public struct RemoteClaudeCodeRowView: View {
     /// would just repeat the headline.
     @ViewBuilder
     private var compactContent: some View {
-        let headline = session.compactHeadline
+        let headline = compactHeadline
         let recap = awaySummary.nonEmpty.map { PreviewContent.awaySummary($0) }
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -192,17 +218,14 @@ public struct RemoteClaudeCodeRowView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .layoutPriority(1)
-                    .help(session.branchDisplay ?? session.senderDisplay)
+                    .help(branchDisplay ?? senderDisplay)
 
                 if let modelPill {
                     ModelPillView(pill: modelPill)
                 }
 
                 if showCloudAffordances {
-                    Image(systemName: "cloud.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.tertiary)
-                        .help("Runs on claude.ai only")
+                    cloudMarker
                 }
 
                 if !isSelected, let recap {
@@ -251,7 +274,7 @@ public struct RemoteClaudeCodeRowView: View {
     private var stackedContent: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                SenderText(display: session.senderDisplay, isUnread: isUnread, isStacked: true)
+                SenderText(display: senderDisplay, isUnread: isUnread, isStacked: true)
                     .foregroundStyle(senderColor(for: repo))
                 if isUnread {
                     UnreadPill()
@@ -277,7 +300,7 @@ public struct RemoteClaudeCodeRowView: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    SenderText(display: session.senderDisplay, isUnread: isUnread, isStacked: false)
+                    SenderText(display: senderDisplay, isUnread: isUnread, isStacked: false)
                         .foregroundStyle(senderColor(for: repo))
                     if isUnread {
                         UnreadPill()
@@ -318,7 +341,7 @@ public struct RemoteClaudeCodeRowView: View {
 
     @ViewBuilder
     private var previewText: some View {
-        switch session.previewContent(awaySummary: awaySummary) {
+        switch preview {
         case .reply(let text):
             Text(text)
                 .font(.title3)
@@ -373,13 +396,10 @@ public struct RemoteClaudeCodeRowView: View {
     /// demotes to 11/12pt.
     @ViewBuilder
     private func subtitleRow(stacked: Bool) -> some View {
-        if let branch = session.branchDisplay, !branch.isEmpty {
+        if let branch = branchDisplay, !branch.isEmpty {
             HStack(spacing: 4) {
                 if showCloudAffordances {
-                    Image(systemName: "cloud.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.tertiary)
-                        .help("Runs on claude.ai only")
+                    cloudMarker
                 }
                 Text(branch)
                     .font(.system(size: SenderColumnLayout.subtitleSize(isUnread: isUnread, stacked: stacked), design: .monospaced))
@@ -402,5 +422,22 @@ public struct RemoteClaudeCodeRowView: View {
             return color
         }
         return .primary
+    }
+}
+
+extension RemoteSessionRow {
+    init(thread: RemoteCodexThread, yesterdayStyle: SessionAgeDisplay.YesterdayStyle,
+         isSelected: Bool, hostApp: HostAppInfo?, showAgentBadge: Bool) {
+        self.init(
+            agent: .codex, repo: thread.folder ?? "",
+            senderDisplay: thread.folder ?? "Remote", branchDisplay: thread.branch,
+            compactHeadline: thread.title, preview: .reply(thread.title),
+            lastEventAt: thread.updatedAt, yesterdayStyle: yesterdayStyle,
+            statusKind: thread.isRecent ? .idle : .completed,
+            isSelected: isSelected, isUnread: false, isStale: false,
+            showCloudAffordances: true, hostApp: hostApp,
+            badge: showAgentBadge && hostApp == nil ? AgentBadgeSpec.forAgent(.codex) : nil,
+            awaySummary: nil, modelPill: nil
+        )
     }
 }

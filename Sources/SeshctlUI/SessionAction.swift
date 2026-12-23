@@ -14,6 +14,7 @@ public enum SessionActionTarget {
     case recallResult(RecallResult, matchedSession: Session? = nil)
     /// A remote (cloud) Claude Code session — open its web URL in the user's browser.
     case openRemote(URL)
+    case openRemoteCodex(RemoteCodexThread)
 }
 
 /// CANONICAL ENTRY POINT — all session focus/resume actions MUST go through this type.
@@ -82,6 +83,10 @@ public enum SessionAction {
 
         case .recallResult(let result, let matchedSession):
             handleRecallResult(result, matchedSession: matchedSession, markRead: markRead, rememberFocused: rememberFocused, dismiss: dismiss, environment: environment)
+
+        case .openRemoteCodex(let thread):
+            dismiss()
+            (environment ?? TerminalController.environment).openURL(thread.url)
 
         case .openRemote(let url):
             openRemote(url, dismiss: dismiss, environment: environment, remoteBrowserCoordinator: remoteBrowserCoordinator)

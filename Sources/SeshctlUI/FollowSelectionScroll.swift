@@ -42,6 +42,8 @@ func rowViewIdentity(for row: DisplayRow) -> String {
     switch row {
     case .local(let session):
         return session.id
+    case .remoteCodex(let thread):
+        return thread.id
     case .remote(let remote):
         return "remote-\(remote.id)"
     }
