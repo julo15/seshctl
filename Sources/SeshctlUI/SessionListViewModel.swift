@@ -1726,7 +1726,7 @@ public final class SessionListViewModel: ObservableObject {
         }
         guard let session = selectedSession, session.isActive else { return }
         pendingKillSessionId = session.id
-        pendingKillRemovesRow = !hasLiveProcess(session)
+        pendingKillRemovesRow = !hasKillableProcess(session)
     }
 
     public func confirmKill() {
@@ -1734,11 +1734,11 @@ public final class SessionListViewModel: ObservableObject {
         guard let killId = pendingKillSessionId,
               let session = sessions.first(where: { $0.id == killId }),
               session.isActive else { return }
-        if let pid = session.pid, isProcessAlive(pid) {
+        if let pid = session.pid, hasKillableProcess(session) {
             kill(Int32(pid), SIGTERM)
         } else {
-            // Nothing left to signal: the process exited without its end hook
-            // firing, or no PID was ever recorded. The reaper only ends rows
+            // Nothing to signal: the process runs other conversations too, it
+            // exited without its end hook firing, or no PID was ever recorded. The reaper only ends rows
             // with a dead PID, so a PID-less row would stay active forever.
             try? database.endSession(id: session.id, status: .stale)
         }
@@ -1750,9 +1750,15 @@ public final class SessionListViewModel: ObservableObject {
         pendingKillRemovesRow = false
     }
 
-    private func hasLiveProcess(_ session: Session) -> Bool {
-        guard let pid = session.pid else { return false }
-        return isProcessAlive(pid)
+    /// Whether `x` can end this session by signaling its process: it's alive
+    /// and runs only this session. A Codex app-server runs every conversation
+    /// in the ChatGPT app, so killing it would take them all down.
+    private func hasKillableProcess(_ session: Session) -> Bool {
+        guard let pid = session.pid, isProcessAlive(pid) else { return false }
+        if CodexAppServer.matches(tool: session.tool, launchArgs: session.launchArgs) { return false }
+        return !sessions.contains {
+            $0.id != session.id && $0.isActive && $0.tool == session.tool && $0.pid == pid
+        }
     }
 
     public func requestFork() {

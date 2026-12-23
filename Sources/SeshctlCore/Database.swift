@@ -448,18 +448,42 @@ public struct SeshctlDatabase: Sendable {
 
     // MARK: - Session Operations
 
-    /// Find the active session for a given pid+tool.
-    public func findActiveSession(pid: Int, tool: SessionTool) throws -> Session? {
+    /// Find the active session for a given pid+tool. See `activeRow` for how
+    /// `conversationId` and `sharedProcess` narrow the match.
+    public func findActiveSession(
+        pid: Int, tool: SessionTool,
+        conversationId: String? = nil, sharedProcess: Bool = false
+    ) throws -> Session? {
         try dbPool.read { db in
-            try Session
-                .filter(Column("pid") == pid)
-                .filter(Column("tool") == tool.rawValue)
-                .filter(Self.activeStatusFilter)
-                .fetchOne(db)
+            try Self.activeRow(
+                db, pid: pid, tool: tool,
+                conversationId: conversationId, sharedProcess: sharedProcess)
         }
     }
 
-    /// Create a new session. If an active session exists for this pid+tool, end it first.
+    /// The active row a pid-keyed hook event belongs to: this conversation's
+    /// own row, else one with no conversation id yet, else any row for the
+    /// pid (the process moved on to a new conversation). The last step is
+    /// skipped when the process is shared, because that row belongs to a
+    /// different conversation that is still open.
+    private static func activeRow(
+        _ db: Database, pid: Int, tool: SessionTool,
+        conversationId: String?, sharedProcess: Bool
+    ) throws -> Session? {
+        let rows = try Session
+            .filter(Column("pid") == pid)
+            .filter(Column("tool") == tool.rawValue)
+            .filter(activeStatusFilter)
+            .fetchAll(db)
+        guard let conversationId else { return rows.first }
+        return rows.first { $0.conversationId == conversationId }
+            ?? rows.first { $0.conversationId == nil }
+            ?? (sharedProcess ? nil : rows.first)
+    }
+
+    /// Create a new session. If an active session exists for this pid+tool, end it first,
+    /// unless `sharedProcess` says the process runs several conversations at
+    /// once (see `CodexAppServer`): then the others are still open.
     @discardableResult
     public func startSession(
         tool: SessionTool, directory: String, pid: Int,
@@ -470,7 +494,8 @@ public struct SeshctlDatabase: Sendable {
         gitRepoName: String? = nil, gitBranch: String? = nil,
         launchArgs: String? = nil,
         launchDirectory: String? = nil,
-        hostWorkspaceFolder: String? = nil
+        hostWorkspaceFolder: String? = nil,
+        sharedProcess: Bool = false
     ) throws -> Session {
         try dbPool.write { db in
             let existing = try Session
@@ -489,16 +514,17 @@ public struct SeshctlDatabase: Sendable {
             // conversation's own row (SessionStart fires again after a
             // compaction). Keep its status and ask; fill in what start knows.
             let adopted: Session? = conversationId.flatMap { conversationId in
-                existing.first {
-                    $0.conversationId == nil || $0.conversationId == conversationId
-                }
+                existing.first { $0.conversationId == conversationId }
+                    ?? existing.first { $0.conversationId == nil }
             }
 
             // End every other active session for this pid+tool.
-            for var session in existing where session.id != adopted?.id {
-                session.status = .completed
-                session.updatedAt = now
-                try session.update(db)
+            if !sharedProcess {
+                for var session in existing where session.id != adopted?.id {
+                    session.status = .completed
+                    session.updatedAt = now
+                    try session.update(db)
+                }
             }
 
             if var session = adopted {
@@ -556,16 +582,16 @@ public struct SeshctlDatabase: Sendable {
         transcriptPath: String? = nil,
         conversationId: String? = nil, directory: String? = nil,
         gitRepoName: String? = nil, gitBranch: String? = nil,
-        hostAppBundleId: String? = nil, hostAppName: String? = nil
+        hostAppBundleId: String? = nil, hostAppName: String? = nil,
+        launchArgs: String? = nil,
+        sharedProcess: Bool = false
     ) throws -> Session {
         try dbPool.write { db in
             let now = Date()
 
-            if var session = try Session
-                .filter(Column("pid") == pid)
-                .filter(Column("tool") == tool.rawValue)
-                .filter(Self.activeStatusFilter)
-                .fetchOne(db)
+            if var session = try Self.activeRow(
+                db, pid: pid, tool: tool,
+                conversationId: conversationId, sharedProcess: sharedProcess)
             {
                 if let ask {
                     let truncated = String(ask.prefix(500))
@@ -633,7 +659,7 @@ public struct SeshctlDatabase: Sendable {
                 transcriptPath: transcriptPath,
                 gitRepoName: gitRepoName,
                 gitBranch: gitBranch,
-                launchArgs: nil,
+                launchArgs: launchArgs,
                 startedAt: now,
                 updatedAt: now,
                 lastReadAt: now

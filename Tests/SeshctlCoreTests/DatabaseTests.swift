@@ -163,6 +163,75 @@ struct DatabaseTests {
         #expect(second.status == .idle)
     }
 
+    // The ChatGPT app runs every Codex conversation in one process.
+    @Test("Conversations in a shared process keep separate rows")
+    func sharedProcessKeepsRowsApart() throws {
+        let db = try SeshctlDatabase.temporary()
+        let first = try db.startSession(
+            tool: .codex, directory: "/tmp/a", pid: 1234, conversationId: "conv-a",
+            sharedProcess: true)
+        let second = try db.startSession(
+            tool: .codex, directory: "/tmp/b", pid: 1234, conversationId: "conv-b",
+            sharedProcess: true)
+        #expect(try db.getSession(id: first.id)?.status == .idle)
+
+        try db.updateSession(
+            pid: 1234, tool: .codex, ask: "for b", status: .working,
+            conversationId: "conv-b", sharedProcess: true)
+        try db.updateSession(
+            pid: 1234, tool: .codex, reply: "from a", status: .idle,
+            conversationId: "conv-a", sharedProcess: true)
+
+        let a = try #require(try db.getSession(id: first.id))
+        let b = try #require(try db.getSession(id: second.id))
+        #expect(a.lastReply == "from a")
+        #expect(a.lastAsk == nil)
+        #expect(b.lastAsk == "for b")
+        #expect(b.status == .working)
+        #expect(try db.findActiveSession(
+            pid: 1234, tool: .codex, conversationId: "conv-b", sharedProcess: true)?.id == second.id)
+    }
+
+    @Test("Update for an unknown conversation in a shared process creates a row")
+    func sharedProcessUpdateCreatesRow() throws {
+        let db = try SeshctlDatabase.temporary()
+        let first = try db.startSession(
+            tool: .codex, directory: "/tmp", pid: 1234, conversationId: "conv-a",
+            sharedProcess: true)
+        let other = try db.updateSession(
+            pid: 1234, tool: .codex, ask: "hi", status: .working,
+            conversationId: "conv-b", launchArgs: "app-server", sharedProcess: true)
+
+        #expect(other.id != first.id)
+        #expect(other.launchArgs == "app-server")
+        #expect(try db.getSession(id: first.id)?.conversationId == "conv-a")
+    }
+
+    @Test("Update for a new conversation in an unshared process reuses the row")
+    func unsharedProcessUpdateReusesRow() throws {
+        let db = try SeshctlDatabase.temporary()
+        let first = try db.startSession(
+            tool: .codex, directory: "/tmp", pid: 1234, conversationId: "conv-a")
+        let updated = try db.updateSession(
+            pid: 1234, tool: .codex, ask: "hi", conversationId: "conv-b")
+
+        #expect(updated.id == first.id)
+        #expect(updated.conversationId == "conv-b")
+    }
+
+    @Test("Codex app-server is recognized from its launch args", arguments: [
+        ("-c features.code_mode_host=true app-server --analytics-default-enabled", true),
+        ("app-server --listen unix:// --managed-daemon", true),
+        ("app-server", true),
+        ("fix the app-server bug", false),
+        ("resume 01a29eea", false),
+    ])
+    func codexAppServerLaunchArgs(args: String, expected: Bool) {
+        #expect(CodexAppServer.matches(tool: .codex, launchArgs: args) == expected)
+        #expect(!CodexAppServer.matches(tool: .claude, launchArgs: args))
+        #expect(!CodexAppServer.matches(tool: .codex, launchArgs: nil))
+    }
+
     @Test("Start does not end sessions for different pid")
     func startDifferentPid() throws {
         let db = try SeshctlDatabase.temporary()
